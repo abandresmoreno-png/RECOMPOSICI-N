@@ -1,0 +1,3669 @@
+<!DOCTYPE html>
+<html lang="es-AR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Recomposición" />
+  <title>Recomposición Andrés</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="icon-192.png" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Inter', sans-serif; background-color: #f8fafc; color: #0f172a; }
+    .mono { font-family: 'JetBrains Mono', monospace; }
+    /* Scrollbar limpio */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+  </style>
+</head>
+<body class="pb-20 md:pb-8">
+  <!-- Barra superior -->
+  <header class="bg-slate-900 text-white sticky top-0 z-30 shadow-sm">
+    <div class="max-w-5xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <h1 class="text-base md:text-lg font-semibold tracking-tight">Recomposición Andrés</h1>
+        <p id="header-sub" class="text-xs text-slate-300">Cargando plan...</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="install-pwa-btn" onclick="triggerPWAInstall()" class="hidden text-xs bg-emerald-600 hover:bg-emerald-500 text-white font-medium px-2.5 py-1.5 rounded">
+          Instalar app
+        </button>
+        <span id="storage-badge" class="text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">Local · Offline listo</span>
+        <button onclick="openSafetyModal()" class="text-xs bg-amber-600 hover:bg-amber-500 text-white font-medium px-2.5 py-1.5 rounded">
+          Señales de alerta
+        </button>
+      </div>
+    </div>
+    <!-- Navegación Desktop -->
+    <nav class="hidden md:block bg-slate-800 border-t border-slate-700">
+      <div class="max-w-5xl mx-auto px-4 flex gap-1 overflow-x-auto" id="desktop-nav"></div>
+    </nav>
+  </header>
+
+  <!-- Banner de aviso almacenamiento o alerta automática -->
+  <div id="global-banners" class="max-w-5xl mx-auto px-4 pt-3 space-y-2"></div>
+
+  <!-- Contenedor principal -->
+  <main id="app-content" class="max-w-5xl mx-auto px-4 py-4 space-y-5"></main>
+
+  <!-- Navegación Inferior Mobile -->
+  <nav class="md:hidden fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 z-30 shadow-lg">
+    <div class="grid grid-cols-4 gap-0.5 p-1 text-[11px]" id="mobile-nav"></div>
+  </nav>
+
+  <!-- Modal genérico (sin alert/confirm) -->
+  <div id="modal-backdrop" class="fixed inset-0 bg-slate-900/60 hidden items-center justify-center p-4 z-50">
+    <div class="bg-white rounded-lg max-w-lg w-full p-5 shadow-xl max-h-[90vh] overflow-y-auto space-y-4">
+      <div class="flex items-center justify-between border-b pb-2">
+        <h3 id="modal-title" class="font-semibold text-base text-slate-900">Aviso</h3>
+        <button onclick="closeModal()" class="text-slate-400 hover:text-slate-700 text-sm font-medium px-2 py-1">Cerrar</button>
+      </div>
+      <div id="modal-body" class="text-sm text-slate-700 space-y-3"></div>
+      <div id="modal-footer" class="flex justify-end gap-2 pt-2 border-t"></div>
+    </div>
+  </div>
+
+  <!-- Toast de notificación -->
+  <div id="toast" class="fixed top-16 right-4 bg-slate-900 text-white text-xs px-3.5 py-2.5 rounded shadow-lg hidden z-50"></div>
+
+  <script>
+    // =========================================================================
+    // 0. CONFIGURACIÓN PWA (MANIFEST, ÍCONOS, SERVICE WORKER E INSTALACIÓN)
+    // =========================================================================
+    let deferredInstallPrompt = null;
+
+    function createAppIconDataURL(size) {
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+
+      // Fondo slate-900 con bordes redondeados
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, size, size);
+
+      // Detalle geométrico minimalista (barra de progreso / recomposición)
+      const pad = Math.round(size * 0.18);
+      ctx.strokeStyle = '#10b981';
+      ctx.lineWidth = Math.max(4, Math.round(size * 0.055));
+      ctx.beginPath();
+      ctx.moveTo(pad, size * 0.68);
+      ctx.lineTo(size * 0.44, size * 0.52);
+      ctx.lineTo(size * 0.62, size * 0.60);
+      ctx.lineTo(size - pad, size * 0.32);
+      ctx.stroke();
+
+      // Inicial "R" sobria
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = `700 ${Math.round(size * 0.34)}px Inter, sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText('R', pad, Math.round(size * 0.16));
+
+      return canvas.toDataURL('image/png');
+    }
+
+    function setupPWAManifestAndSW() {
+      // Manifest e íconos son archivos estáticos (manifest.webmanifest, icon-192.png, icon-512.png).
+      if ('serviceWorker' in navigator && location.protocol === 'https:') {
+        navigator.serviceWorker.register('./sw.js').then(() => {
+          updateConnectionBadge();
+        }).catch((err) => {
+          console.warn('No se pudo registrar el service worker:', err);
+        });
+      }
+
+      window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        deferredInstallPrompt = e;
+        const btn = document.getElementById('install-pwa-btn');
+        if (btn) btn.classList.remove('hidden');
+      });
+
+      window.addEventListener('appinstalled', () => {
+        deferredInstallPrompt = null;
+        const btn = document.getElementById('install-pwa-btn');
+        if (btn) btn.classList.add('hidden');
+        showToast('Aplicación "Recomposición" instalada.');
+      });
+
+      window.addEventListener('online', updateConnectionBadge);
+      window.addEventListener('offline', updateConnectionBadge);
+    }
+
+    function updateConnectionBadge() {
+      const badge = document.getElementById('storage-badge');
+      if (!badge) return;
+      if (navigator.onLine) {
+        badge.textContent = 'LocalStorage · En línea';
+        badge.className = 'text-[11px] px-2 py-0.5 rounded bg-emerald-900/70 text-emerald-200 border border-emerald-700';
+      } else {
+        badge.textContent = 'LocalStorage · Sin conexión';
+        badge.className = 'text-[11px] px-2 py-0.5 rounded bg-amber-900/70 text-amber-200 border border-amber-700';
+      }
+    }
+
+    window.triggerPWAInstall = async function () {
+      if (!deferredInstallPrompt) return;
+      deferredInstallPrompt.prompt();
+      const { outcome } = await deferredInstallPrompt.userChoice;
+      if (outcome === 'accepted') {
+        deferredInstallPrompt = null;
+        document.getElementById('install-pwa-btn')?.classList.add('hidden');
+      }
+    };
+
+    // =========================================================================
+    // 1. CONSTANTES Y DATOS MAESTROS DEL PLAN
+    // =========================================================================
+
+    const TABS = [
+      { id: 'hoy', label: 'Hoy' },
+      { id: 'comidas', label: 'Comidas' },
+      { id: 'entreno', label: 'Entreno' },
+      { id: 'mediciones', label: 'Mediciones' },
+      { id: 'prueba', label: 'Prueba' },
+      { id: 'registro', label: 'Registro' },
+      { id: 'revision', label: 'Revisión' },
+      { id: 'ajustes', label: 'Ajustes' }
+    ];
+
+    // Valores de referencia por 100 g o por unidad/medida (Apartado 7)
+    const DEFAULT_FOOD_REF = {
+      // Por 100 g
+      pechuga: { name: 'Pechuga de pollo (cruda)', unit: '100g', kcal: 110, prot: 23, group: 'prot', franjas: [2] },
+      muslo: { name: 'Muslo sin piel (crudo)', unit: '100g', kcal: 120, prot: 20, group: 'prot', franjas: [2] },
+      nalga: { name: 'Nalga / peceto / cuadrada (cruda)', unit: '100g', kcal: 120, prot: 22, group: 'prot', franjas: [2] },
+      lomo: { name: 'Lomo (crudo)', unit: '100g', kcal: 130, prot: 21, group: 'prot', franjas: [2] },
+      solomillo: { name: 'Solomillo de cerdo (crudo)', unit: '100g', kcal: 120, prot: 21, group: 'prot', franjas: [2] },
+      merluza: { name: 'Merluza (cruda)', unit: '100g', kcal: 75, prot: 17, group: 'prot', franjas: [2] },
+      atun_100: { name: 'Atún al natural escurrido (100g)', unit: '100g', kcal: 110, prot: 25, group: 'prot', franjas: [2, 3, 4] },
+      jamon_100: { name: 'Jamón cocido magro (100g)', unit: '100g', kcal: 110, prot: 18, group: 'prot', franjas: [1, 3] },
+      queso_magro_100: { name: 'Queso magro (100g)', unit: '100g', kcal: 220, prot: 20, group: 'prot', franjas: [1] },
+      yogur_100: { name: 'Yogur casero (100g)', unit: '100g', kcal: 60, prot: 5.6, group: 'prot', franjas: [1, 3, 4], pendingKey: 'yogur' },
+      leche_100: { name: 'Leche descremada (100ml)', unit: '100g', kcal: 35, prot: 3.3, group: 'prot', franjas: [3, 4], pendingKey: 'leche' },
+      untable_100: { name: 'Queso untable descremado (100g)', unit: '100g', kcal: 100, prot: 12, group: 'prot', franjas: [1, 3, 4] },
+      ricota_100: { name: 'Ricota descremada (100g)', unit: '100g', kcal: 110, prot: 11, group: 'prot', franjas: [1, 3, 4] },
+      avena_100: { name: 'Avena (100g)', unit: '100g', kcal: 385, prot: 13, group: 'carb', franjas: [1] },
+      arroz_100: { name: 'Arroz cocido (100g)', unit: '100g', kcal: 130, prot: 2.5, group: 'carb', franjas: [2] },
+      papa_100: { name: 'Papa (100g)', unit: '100g', kcal: 83, prot: 1.8, group: 'carb', franjas: [2] },
+      batata_100: { name: 'Batata (100g)', unit: '100g', kcal: 90, prot: 1.6, group: 'carb', franjas: [2] },
+      lentejas_coc_100: { name: 'Lentejas cocidas (100g)', unit: '100g', kcal: 115, prot: 9, group: 'carb', franjas: [2] },
+      legumbres_lata_100: { name: 'Garbanzos / lentejas en lata (100g)', unit: '100g', kcal: 130, prot: 9, group: 'carb', franjas: [1, 2] },
+      verduras_100: { name: 'Verduras generales (100g)', unit: '100g', kcal: 27, prot: 2, group: 'veg', franjas: [1, 2] },
+      cherry_100: { name: 'Tomates cherry (100g)', unit: '100g', kcal: 25, prot: 1, group: 'veg', franjas: [1, 2, 4] },
+      palta_100: { name: 'Palta (100g)', unit: '100g', kcal: 160, prot: 2, group: 'fat', franjas: [1, 2] },
+      // Por unidad o medida
+      huevo: { name: 'Huevo entero (1 u)', unit: 'u', kcal: 75, prot: 6.5, group: 'prot', franjas: [1, 2, 4] },
+      clara: { name: 'Clara de huevo (1 u)', unit: 'u', kcal: 17, prot: 3.5, group: 'prot', franjas: [1, 4] },
+      whey_medida: { name: 'Whey protein (1 medida / 30g)', unit: 'u', kcal: 115, prot: 24, group: 'prot', franjas: [1, 3, 4], pendingKey: 'whey' },
+      lata_atun: { name: 'Lata de atún escurrido (120g)', unit: 'u', kcal: 132, prot: 30, group: 'prot', franjas: [2, 3, 4] },
+      feta_jamon: { name: 'Feta de jamón cocido (20g)', unit: 'u', kcal: 22, prot: 3.6, group: 'prot', franjas: [1, 3] },
+      feta_queso: { name: 'Feta gruesa de queso magro (30g)', unit: 'u', kcal: 66, prot: 6, group: 'prot', franjas: [1] },
+      galleta_arroz: { name: 'Galleta de arroz (1 u)', unit: 'u', kcal: 35, prot: 0.7, group: 'carb', franjas: [3] },
+      pan_molde: { name: 'Rebanada pan de molde (1 u)', unit: 'u', kcal: 70, prot: 2.3, group: 'carb', franjas: [3] },
+      banana: { name: 'Banana (1 u)', unit: 'u', kcal: 105, prot: 1.3, group: 'carb', franjas: [3] },
+      fruta_mediana: { name: 'Fruta mediana (manzana/pera/kiwi)', unit: 'u', kcal: 90, prot: 0.7, group: 'carb', franjas: [1, 2, 3] },
+      durazno: { name: 'Durazno (1 u)', unit: 'u', kcal: 60, prot: 1.4, group: 'carb', franjas: [2, 3] },
+      naranja: { name: 'Naranja (1 u)', unit: 'u', kcal: 70, prot: 1.4, group: 'carb', franjas: [1, 2, 3] },
+      frutillas_taza: { name: 'Frutillas (1 taza)', unit: 'u', kcal: 48, prot: 1, group: 'carb', franjas: [2, 3] },
+      aceite_cdita: { name: 'Aceite de oliva (1 cdita)', unit: 'u', kcal: 40, prot: 0, group: 'fat', franjas: [2] },
+      chia_cda: { name: 'Semillas de chía (1 cda)', unit: 'u', kcal: 50, prot: 1.7, group: 'fat', franjas: [1] },
+      nueces_10g: { name: 'Nueces / almendras (10g)', unit: 'u', kcal: 66, prot: 1.5, group: 'fat', franjas: [1] },
+      cacao_cda: { name: 'Cacao amargo (1 cda)', unit: 'u', kcal: 20, prot: 1, group: 'carb', franjas: [4] },
+      soja_cda: { name: 'Salsa de soja (1 cda)', unit: 'u', kcal: 10, prot: 1, group: 'veg', franjas: [2] }
+    };
+
+    // Opciones canónicas con receta de ítems exactos (para cálculo dinámico con valores editables)
+    const CANONICAL_OPTIONS = {
+      1: [
+        {
+          code: '1A', name: 'Huevos y jamón',
+          desc: '2 huevos duros, 3 fetas de jamón (60 g), 1 feta gruesa de queso magro (30 g), cherry y pimiento (150 g).',
+          prep: 'Armar en plato frío o tupper; condimentar con sal y pimienta.',
+          items: [{ id: 'huevo', qty: 2 }, { id: 'jamon_100', qty: 60 }, { id: 'feta_queso', qty: 1 }, { id: 'verduras_100', qty: 150 }],
+          tags: []
+        },
+        {
+          code: '1B', name: 'Ensalada de legumbres',
+          desc: 'Garbanzos o lentejas en lata enjuagados (80 g), 2 huevos duros, 3 fetas de jamón (60 g), cherry y pimiento (100 g), sal y limón.',
+          prep: 'Enjuagar legumbres, mezclar con huevo picado, jamón y vegetales con limón.',
+          items: [{ id: 'legumbres_lata_100', qty: 80 }, { id: 'huevo', qty: 2 }, { id: 'jamon_100', qty: 60 }, { id: 'verduras_100', qty: 100 }],
+          tags: []
+        },
+        {
+          code: '1C', name: 'Avena caliente con whey',
+          desc: 'Avena (30 g) con agua de la pava; al entibiar, 1 medida de whey, 1 cucharada de chía y 10 g de nueces.',
+          prep: 'Hidratar avena con agua caliente, dejar entibiar 2 min e incorporar whey, chía y nueces.',
+          items: [{ id: 'avena_100', qty: 30 }, { id: 'whey_medida', qty: 1 }, { id: 'chia_cda', qty: 1 }, { id: 'nueces_10g', qty: 1 }],
+          tags: ['whey']
+        },
+        {
+          code: '1D', name: 'Yogur con untable y chía',
+          desc: 'Yogur casero (200 g) batido con queso untable descremado (150 g) y 1 cucharada de chía.',
+          prep: 'Mezclar en bowl el yogur con el untable hasta lograr crema y sumar chía.',
+          items: [{ id: 'yogur_100', qty: 200 }, { id: 'untable_100', qty: 150 }, { id: 'chia_cda', qty: 1 }],
+          tags: []
+        }
+      ],
+      2: [
+        {
+          code: '2A', name: 'Pollo con arroz',
+          desc: 'Pechuga 300 g, arroz cocido (200 g), verduras salteadas (250 g), 2 cucharaditas de aceite, 1 fruta.',
+          prep: 'Plancha de pechuga + salteado de verduras con aceite + arroz previamente cocido.',
+          doubleNote: 'Cocinar doble (lunes): 600 g de pechuga cruda y 140 g de arroz crudo (rinde ~400 g cocido).',
+          items: [{ id: 'pechuga', qty: 300 }, { id: 'arroz_100', qty: 200 }, { id: 'verduras_100', qty: 250 }, { id: 'aceite_cdita', qty: 2 }, { id: 'fruta_mediana', qty: 1 }],
+          tags: []
+        },
+        {
+          code: '2B', name: 'Nalga con papa',
+          desc: 'Nalga, peceto o cuadrada 280 g, papa al horno (250 g), rúcula y tomate (250 g), 2 cucharaditas de aceite, palta (40 g), 1 fruta.',
+          prep: 'Carne a la plancha, papa en cubos al horno/airfryer y ensalada con palta y aceite.',
+          items: [{ id: 'nalga', qty: 280 }, { id: 'papa_100', qty: 250 }, { id: 'verduras_100', qty: 250 }, { id: 'aceite_cdita', qty: 2 }, { id: 'palta_100', qty: 40 }, { id: 'fruta_mediana', qty: 1 }],
+          tags: []
+        },
+        {
+          code: '2B-Lomo', name: 'Lomo con papa (sin palta)',
+          desc: 'Lomo 280 g, papa al horno (250 g), rúcula y tomate (250 g), 2 cucharaditas de aceite, 1 fruta.',
+          prep: 'Bifes de lomo vuelta y vuelta, papa al horno y ensalada fresca.',
+          items: [{ id: 'lomo', qty: 280 }, { id: 'papa_100', qty: 250 }, { id: 'verduras_100', qty: 250 }, { id: 'aceite_cdita', qty: 2 }, { id: 'fruta_mediana', qty: 1 }],
+          tags: []
+        },
+        {
+          code: '2C', name: 'Merluza con arroz',
+          desc: 'Merluza 350 g, arroz (150 g), brócoli y zanahoria (250 g), 1 cucharada (3 cditas) de aceite, palta (40 g), 1 fruta.',
+          prep: 'Merluza al horno o sartén con limón, vegetales al vapor/salteados, arroz y palta.',
+          items: [{ id: 'merluza', qty: 350 }, { id: 'arroz_100', qty: 150 }, { id: 'verduras_100', qty: 250 }, { id: 'aceite_cdita', qty: 3 }, { id: 'palta_100', qty: 40 }, { id: 'fruta_mediana', qty: 1 }],
+          tags: []
+        },
+        {
+          code: '2D', name: 'Solomillo en wok',
+          desc: 'Solomillo 280 g en tiras, brócoli, pimiento, cebolla y champiñones (300 g), 1 cucharada de soja, 2 cucharaditas de aceite, arroz (180 g), 1 fruta.',
+          prep: 'Saltear tiras de cerdo a fuego fuerte, sumar vegetales y soja, servir con arroz.',
+          doubleNote: 'Cocinar doble (miércoles): 560 g de solomillo crudo y 125 g de arroz crudo.',
+          items: [{ id: 'solomillo', qty: 280 }, { id: 'verduras_100', qty: 300 }, { id: 'soja_cda', qty: 1 }, { id: 'aceite_cdita', qty: 2 }, { id: 'arroz_100', qty: 180 }, { id: 'fruta_mediana', qty: 1 }],
+          tags: []
+        },
+        {
+          code: '2E', name: 'Muslo con batata',
+          desc: 'Muslo sin piel 300 g, batata asada (200 g), zapallito y cebolla (250 g), 2 cucharaditas de aceite, 1 fruta.',
+          prep: 'Muslo deshuesado a la plancha, batata en cuñas al horno y zapallito salteado.',
+          items: [{ id: 'muslo', qty: 300 }, { id: 'batata_100', qty: 200 }, { id: 'verduras_100', qty: 250 }, { id: 'aceite_cdita', qty: 2 }, { id: 'fruta_mediana', qty: 1 }],
+          tags: []
+        },
+        {
+          code: '2F', name: 'Guiso de lentejas',
+          desc: 'Nalga en cubos 200 g, lentejas cocidas (200 g), papa (100 g), zapallo, zanahoria, cebolla y pimiento (250 g), salsa de tomate natural, 2 cucharaditas de aceite, 1 fruta.',
+          prep: 'Sellar carne en olla, rehogar verduras, agregar tomate, papa y lentejas cocidas 15 min.',
+          doubleNote: 'Cocinar doble (miércoles): 400 g de nalga cruda y 400 g de lentejas cocidas.',
+          items: [{ id: 'nalga', qty: 200 }, { id: 'lentejas_coc_100', qty: 200 }, { id: 'papa_100', qty: 100 }, { id: 'verduras_100', qty: 250 }, { id: 'aceite_cdita', qty: 2 }, { id: 'fruta_mediana', qty: 1 }],
+          tags: []
+        }
+      ],
+      3: [
+        {
+          code: '3A', name: 'Galletas con jamón',
+          desc: '2 galletas de arroz, queso untable (50 g), 5 fetas de jamón (100 g), 1 durazno.',
+          prep: 'Untar galletas, cubrir con jamón y acompañar con fruta.',
+          items: [{ id: 'galleta_arroz', qty: 2 }, { id: 'untable_100', qty: 50 }, { id: 'jamon_100', qty: 100 }, { id: 'durazno', qty: 1 }],
+          tags: []
+        },
+        {
+          code: '3B', name: 'Yogur con ricota',
+          desc: 'Yogur casero (200 g), ricota (120 g), 1 taza de frutillas.',
+          prep: 'Mezclar yogur y ricota descremada, sumar frutillas cortadas.',
+          items: [{ id: 'yogur_100', qty: 200 }, { id: 'ricota_100', qty: 120 }, { id: 'frutillas_taza', qty: 1 }],
+          tags: []
+        },
+        {
+          code: '3C', name: 'Pan con atún',
+          desc: '1 rebanada de pan de molde, 1 lata de atún (120 g), 1 naranja.',
+          prep: 'Tostar el pan, cubrir con atún escurrido y comer la naranja.',
+          items: [{ id: 'pan_molde', qty: 1 }, { id: 'lata_atun', qty: 1 }, { id: 'naranja', qty: 1 }],
+          tags: ['atun']
+        },
+        {
+          code: '3D', name: 'Shaker de whey',
+          desc: '1 medida de whey con leche descremada (100 ml) y agua, 1 banana. Para días fuera de casa.',
+          prep: 'Batir whey en shaker con leche y agua fría; acompañar con banana.',
+          items: [{ id: 'whey_medida', qty: 1 }, { id: 'leche_100', qty: 100 }, { id: 'banana', qty: 1 }],
+          tags: ['whey']
+        }
+      ],
+      4: [
+        {
+          code: '4A', name: 'Shake',
+          desc: 'Whey (40 g = 1,33 medidas) con leche descremada (300 ml).',
+          prep: 'Batir 40 g de whey en 300 ml de leche descremada bien fría.',
+          items: [{ id: 'whey_medida', qty: 1.3333 }, { id: 'leche_100', qty: 300 }],
+          tags: ['whey']
+        },
+        {
+          code: '4B', name: 'Yogur con whey',
+          desc: 'Yogur casero (300 g), 1 medida de whey, canela.',
+          prep: 'Integrar 1 medida de whey en 300 g de yogur casero y espolvorear canela.',
+          items: [{ id: 'yogur_100', qty: 300 }, { id: 'whey_medida', qty: 1 }],
+          tags: ['whey']
+        },
+        {
+          code: '4C', name: 'Mousse de ricota',
+          desc: 'Ricota (150 g) batida con 1 medida de whey y 1 cucharada de cacao amargo.',
+          prep: 'Procesar o batir ricota con whey, cacao amargo y chorrito de agua fría.',
+          items: [{ id: 'ricota_100', qty: 150 }, { id: 'whey_medida', qty: 1 }, { id: 'cacao_cda', qty: 1 }],
+          tags: ['whey']
+        },
+        {
+          code: '4D', name: 'Dip de atún',
+          desc: '1 lata de atún pisada con queso untable (100 g), cherry (100 g).',
+          prep: 'Pisar atún con queso untable y acompañar con tomates cherry.',
+          items: [{ id: 'lata_atun', qty: 1 }, { id: 'untable_100', qty: 100 }, { id: 'cherry_100', qty: 100 }],
+          tags: ['atun']
+        },
+        {
+          code: '4E', name: 'Atún con huevo',
+          desc: '1 lata de atún, 1 huevo duro, las claras de otros 2 huevos duros, cherry (100 g).',
+          prep: 'Combinar atún escurrido, huevo entero, 2 claras picadas y cherry.',
+          items: [{ id: 'lata_atun', qty: 1 }, { id: 'huevo', qty: 1 }, { id: 'clara', qty: 2 }, { id: 'cherry_100', qty: 100 }],
+          tags: ['atun']
+        }
+      ]
+    };
+
+    const SEASONAL_PRODUCE = {
+      12: { mes: 'Diciembre', frutas: 'durazno, damasco, ciruela, cereza, frutilla, sandía', verduras: 'tomate, zapallito, chaucha, pepino, lechuga, remolacha, zanahoria' },
+      1:  { mes: 'Enero', frutas: 'durazno, pelón, ciruela, melón, sandía, higo', verduras: 'tomate, berenjena, pimiento, choclo (no en franjas base), zapallito, pepino' },
+      2:  { mes: 'Febrero', frutas: 'uva, durazno, pera, melón, sandía, higo', verduras: 'tomate, berenjena, pimiento, zapallo anco' },
+      3:  { mes: 'Marzo', frutas: 'uva, manzana, pera, membrillo', verduras: 'zapallo, berenjena, pimiento, acelga, brócoli temprano' },
+      4:  { mes: 'Abril', frutas: 'manzana, pera, kiwi, granada, mandarina temprana', verduras: 'zapallo, batata, brócoli, coliflor, acelga, espinaca' },
+      5:  { mes: 'Mayo', frutas: 'mandarina, naranja, pomelo, manzana, pera, kiwi', verduras: 'zapallo, batata, brócoli, repollo, puerro, espinaca' }
+    };
+
+    // Rutinas de fuerza (Apartado 8.2)
+    const WORKOUT_ROUTINES = {
+      'Fuerza A': {
+        focus: 'Tren inferior unilateral y tobillo',
+        exercises: [
+          {
+            id: 'bulgara', abbr: 'búlg', name: 'Sentadilla búlgara', unilateral: true, pairWith: 'talones',
+            ladder: ['Zancada estática', 'Sentadilla búlgara', 'Búlgara con banda', 'Búlgara con tempo 3-1-1']
+          },
+          {
+            id: 'escalon_sub', abbr: 'escalón', name: 'Subida al escalón', unilateral: true, pairWith: 'puente_glut',
+            backpackFromC2: true,
+            ladder: ['Escalón bajo sin carga', 'Escalón medio (20-30 cm)', 'Escalón con mochila (7-8 kg)', 'Escalón con mochila y pausa']
+          },
+          {
+            id: 'talones', abbr: 'talones', name: 'Elevación de talones a una pierna', unilateral: true, pairWith: 'bulgara', easyBW: true,
+            ladder: ['A dos piernas en suelo', 'A una pierna en suelo', 'A una pierna en escalón (déficit)', 'A una pierna con pausa arriba']
+          },
+          {
+            id: 'puente_glut', abbr: 'puente', name: 'Puente de glúteo a una pierna', unilateral: true, pairWith: 'escalon_sub', easyBW: true,
+            ladder: ['Puente a dos piernas', 'Puente a una pierna en suelo', 'Puente a una pierna pie elevado', 'Puente con banda en rodillas']
+          }
+        ]
+      },
+      'Fuerza B': {
+        focus: 'Tren superior de empuje y tracción',
+        exercises: [
+          {
+            id: 'flexiones', abbr: 'flex', name: 'Flexiones', unilateral: false, pairWith: 'remo_banda',
+            ladder: ['Inclinadas en mesada', 'Inclinadas en silla', 'En el suelo', 'Con déficit', 'Con banda', 'Arquero']
+          },
+          {
+            id: 'remo_banda', abbr: 'remo', name: 'Remo con banda anclada en puerta', unilateral: false, pairWith: 'flexiones',
+            ladder: ['Sentado a dos brazos', 'A un brazo', 'Con pausa de 2 segundos']
+          },
+          {
+            id: 'press_hombro', abbr: 'press', name: 'Press de hombros con banda', unilateral: false, pairWith: 'remo_inv',
+            ladder: ['Banda liviana a dos brazos', 'Banda media a dos brazos', 'A un brazo con banda', 'Con tempo lento 3-1-1']
+          },
+          {
+            id: 'remo_inv', abbr: 'remo inv', name: 'Remo invertido bajo mesa firme', unilateral: false, pairWith: 'press_hombro', requiresTableCheck: true,
+            ladder: ['Rodillas flexionadas (90°)', 'Piernas extendidas', 'Pies elevados en silla']
+          },
+          {
+            id: 'face_pull', abbr: 'face pull', name: 'Face pull con banda', unilateral: false, pairWith: null, easyBW: true,
+            ladder: ['Banda liviana', 'Banda media con rotación externa', 'Con pausa de 2 s en contracción']
+          }
+        ]
+      },
+      'Fuerza C': {
+        focus: 'Tren inferior con cadena posterior y bajadas',
+        exercises: [
+          {
+            id: 'pmr_1p', abbr: 'pmr', name: 'Peso muerto rumano a una pierna con banda', unilateral: true, pairWith: 'abduccion',
+            ladder: ['Con apoyo leve de mano', 'Libre con banda liviana', 'Con banda media y pausa abajo']
+          },
+          {
+            id: 'bajada_esc', abbr: 'bajada', name: 'Bajada lenta del escalón (3 seg)', unilateral: true, pairWith: 'curl_isq',
+            backpackFromC2: true,
+            ladder: ['Escalón bajo (15 cm)', 'Escalón 20 cm en 3 seg', 'Escalón con mochila (7-8 kg) en 3 seg']
+          },
+          {
+            id: 'sentadilla_1p', abbr: 'sent 1p', name: 'Sentadilla con banda o a 1 pierna asistida', unilateral: true, pairWith: null,
+            ladder: ['Sentadilla con banda', 'A 1 pierna asistida en marco de puerta', 'A 1 pierna a silla baja']
+          },
+          {
+            id: 'abduccion', abbr: 'abduc', name: 'Abducción de cadera con banda', unilateral: true, pairWith: 'pmr_1p', easyBW: true,
+            ladder: ['De pie con banda en tobillos', 'Lateral acostado con banda', 'Sentado con banda media']
+          },
+          {
+            id: 'curl_isq', abbr: 'isquios', name: 'Curl nórdico asistido o puente isquios en silla', unilateral: false, pairWith: 'bajada_esc',
+            ladder: ['Puente de isquios en silla a 2 piernas', 'Puente isquios a 1 pierna', 'Curl nórdico excéntrico asistido']
+          },
+          {
+            id: 'plancha_lat', abbr: 'plancha lat', name: 'Plancha lateral', unilateral: true, pairWith: null, easyBW: true,
+            ladder: ['Rodillas apoyadas (20-30 s)', 'Piernas extendidas', 'Con elevación de pierna superior']
+          }
+        ]
+      },
+      'Fuerza D': {
+        focus: 'Tren superior con brazos y core',
+        exercises: [
+          {
+            id: 'fondos', abbr: 'fondos', name: 'Fondos en silla', unilateral: false, pairWith: 'jalon_banda',
+            ladder: ['Rodillas flexionadas', 'Piernas extendidas', 'Pies elevados en otra silla']
+          },
+          {
+            id: 'jalon_banda', abbr: 'jalón', name: 'Jalón al pecho con banda de rodillas', unilateral: false, pairWith: 'fondos',
+            ladder: ['Banda liviana', 'Banda media', 'Con pausa de 2 segundos abajo']
+          },
+          {
+            id: 'flex_diamante', abbr: 'diamante', name: 'Flexiones diamante inclinadas', unilateral: false, pairWith: 'curl_biceps',
+            ladder: ['Inclinadas en mesada', 'Inclinadas en silla', 'En el suelo']
+          },
+          {
+            id: 'curl_biceps', abbr: 'bíceps', name: 'Curl de bíceps con banda pisada', unilateral: false, pairWith: 'flex_diamante',
+            ladder: ['Banda pisada 1 pie', 'Banda pisada 2 pies', 'Tempo 3-1-1']
+          },
+          {
+            id: 'ext_triceps', abbr: 'tríceps', name: 'Extensión de tríceps con banda', unilateral: false, pairWith: 'core_d',
+            ladder: ['Por encima de la cabeza', 'Empuje hacia abajo anclada alta', 'A un brazo']
+          },
+          {
+            id: 'core_d', abbr: 'core', name: 'Plancha frontal y dead bug', unilateral: false, pairWith: 'ext_triceps', easyBW: true,
+            ladder: ['Dead bug controlado + plancha 30 s', 'Dead bug con banda + plancha 45 s', 'Plancha RKC 45 s + dead bug lento']
+          }
+        ]
+      }
+    };
+
+    // Biblioteca inicial de videos (Apartado 8.8)
+    const INITIAL_VIDEOS = [
+      // Calentamiento y técnica
+      { id: 'v1', cat: 'Calentamiento', title: 'Calentamiento: estiramientos activos para antes de entrenar', channel: 'gymvirtual', url: 'https://www.youtube.com/watch?v=mHP_rcA0xEc', duration: '9:37', level: 1, type: 'calentamiento', active: true },
+      { id: 'v2', cat: 'Calentamiento', title: 'El mejor calentamiento antes de hacer ejercicio, 10 minutos', channel: 'Chuy Almada', url: 'https://www.youtube.com/watch?v=0GPm3qbmju0', duration: '11:33', level: 1, type: 'calentamiento', active: true },
+      { id: 'v3', cat: 'Calentamiento', title: 'Calentamiento para antes de entrenar, 8 minutos para activarte', channel: 'Chuy Almada', url: 'https://www.youtube.com/watch?v=RtGwaCJEXOk', duration: '8:27', level: 1, type: 'calentamiento', active: true },
+      { id: 'v4', cat: 'Calentamiento', title: 'Calentamiento para hacer ejercicio en casa, 10 minutos', channel: 'DenilBase', url: 'https://www.youtube.com/watch?v=b_xiEh90Jc0', duration: '11:37', level: 1, type: 'calentamiento', active: true },
+      { id: 'v5', cat: 'Calentamiento', title: 'Calentamiento para antes de hacer ejercicios, 10 min cuerpo completo', channel: 'Fitness by Vivi', url: 'https://www.youtube.com/watch?v=j_bHvABiAUg', duration: '11:30', level: 1, type: 'calentamiento', active: true },
+      { id: 'v6', cat: 'Calentamiento', title: 'Calentamiento todo el cuerpo antes de entrenar', channel: 'ATHLEAN-X Español', url: 'https://www.youtube.com/watch?v=YnePZyRGcBE', duration: '12:12', level: 1, type: 'calentamiento', active: true },
+      // Fuerza tren superior
+      { id: 'v7', cat: 'Fuerza superior', title: 'Rutina de brazos, espalda, hombros y pecho, sin equipo', channel: 'Chuy Almada', url: 'https://www.youtube.com/watch?v=vD9qZoZnsrw', duration: '27:17', level: 1, type: 'peso corporal', active: true },
+      { id: 'v8', cat: 'Fuerza superior', title: 'Tren superior con bandas elásticas en 20 min', channel: 'La Resistencia Fitness', url: 'https://www.youtube.com/watch?v=JtIi1zXYEv0', duration: '21:12', level: 1, type: 'bandas', active: true },
+      { id: 'v9', cat: 'Fuerza superior', title: 'Rutina de espalda y hombros con bandas elásticas, ganar músculo', channel: 'Julien Lepretre y El Método Funcional', url: 'https://www.youtube.com/watch?v=l5wDUmLyi84', duration: '36:44', level: 2, type: 'tracción, bandas', active: true },
+      { id: 'v10', cat: 'Fuerza superior', title: '40 min rutina tren superior con banda elástica', channel: 'We Life Lovers', url: 'https://www.youtube.com/watch?v=ruhMNuFiT8g', duration: '40:51', level: 2, type: 'bandas', active: true },
+      { id: 'v11', cat: 'Fuerza superior', title: 'Rutina de brazo, espalda, abdomen y pecho, 40 minutos', channel: 'Chuy Almada', url: 'https://www.youtube.com/watch?v=-OuCw7YBqo8', duration: '40:22', level: 2, type: 'peso corporal', active: true },
+      // Fuerza tren inferior
+      { id: 'v12', cat: 'Fuerza inferior', title: 'Ejercicios de piernas para principiantes, 20 minutos', channel: 'Chuy Almada', url: 'https://www.youtube.com/watch?v=PDkT8z_uiyg', duration: '23:44', level: 1, type: 'peso corporal', active: true },
+      { id: 'v13', cat: 'Fuerza inferior', title: 'Rutina intensa de piernas, 20 minutos', channel: 'gymvirtual', url: 'https://www.youtube.com/watch?v=nKmH2Laeirk', duration: '20:26', level: 2, type: 'peso corporal', active: true },
+      { id: 'v14', cat: 'Fuerza inferior', title: 'Rutina de piernas sin equipo en casa, 40 minutos', channel: 'By Carolinafit', url: 'https://www.youtube.com/watch?v=edQC_h2KI98', duration: '41:05', level: 2, type: 'peso corporal', active: true },
+      { id: 'v15', cat: 'Fuerza inferior', title: 'Extermina tus piernas en casa, 38 minutos', channel: 'Chuy Almada', url: 'https://www.youtube.com/watch?v=ZOpBs1AKoYg', duration: '38:39', level: 2, type: 'peso corporal', active: true },
+      // Cuerpo completo
+      { id: 'v16', cat: 'Cuerpo completo', title: 'Rutina completa para principiantes en casa: cardio, fuerza y abdominales', channel: 'Entrena con Sergio Peinado', url: 'https://www.youtube.com/watch?v=WnYR9zSHyKw', duration: '33:38', level: 1, type: 'peso corporal', active: true },
+      { id: 'v17', cat: 'Cuerpo completo', title: 'Rutina con bandas elásticas para cuerpo completo, 40 minutos', channel: 'DeportesUncomo', url: 'https://www.youtube.com/watch?v=cPvY3XYRwWs', duration: '41:13', level: 1, type: 'bandas', active: true },
+      { id: 'v18', cat: 'Cuerpo completo', title: 'Aumenta masa muscular: rutina full body sin pesas en casa', channel: 'Entrena con Sergio Peinado', url: 'https://www.youtube.com/watch?v=X7dhdFnMr8c', duration: '23:50', level: 2, type: 'peso corporal', active: true },
+      { id: 'v19', cat: 'Cuerpo completo', title: '40 min full body con bandas elásticas, fuerza', channel: 'Julien Lepretre y El Método Funcional', url: 'https://www.youtube.com/watch?v=RI2ySLaiT7I', duration: '42:57', level: 2, type: 'bandas', active: true },
+      { id: 'v20', cat: 'Cuerpo completo', title: 'El mejor entrenamiento full body para principiantes y avanzados', channel: 'Entrena con Sergio Peinado', url: 'https://www.youtube.com/watch?v=uk5kyKbxLzs', duration: '46:22', level: 2, type: 'peso corporal', active: true },
+      // HIIT y cardio sin impacto
+      { id: 'v21', cat: 'HIIT y cardio', title: 'Cardio HIIT sin impacto, principiantes, amigable con rodillas y espalda baja', channel: 'Fitspiration by Ceci Aguilera', url: 'https://www.youtube.com/watch?v=fsV3LYUQhC8', duration: '21:38', level: 1, type: 'sin saltos', active: true },
+      { id: 'v22', cat: 'HIIT y cardio', title: 'La mejor rutina sin impacto, ejercicios para principiantes en casa', channel: 'Entrena con Sergio Peinado', url: 'https://www.youtube.com/watch?v=st6ZyWhoP5M', duration: '20:18', level: 1, type: 'sin saltos', active: true },
+      { id: 'v23', cat: 'HIIT y cardio', title: 'Cardio sin saltos para principiantes, 25 minutos', channel: 'Cardio Abdomen', url: 'https://www.youtube.com/watch?v=UHQ_tOd0kkg', duration: '25:40', level: 1, type: 'sin saltos', active: true },
+      { id: 'v24', cat: 'HIIT y cardio', title: 'Rutina de cardio 25 minutos, intensidad moderada', channel: 'gymvirtual', url: 'https://www.youtube.com/watch?v=Gx908-caSyI', duration: '26:00', level: 1, type: 'moderado', active: true },
+      { id: 'v25', cat: 'HIIT y cardio', title: 'Rutina cardio bajo impacto 25 minutos, intenso, sin saltos', channel: 'DenilBase', url: 'https://www.youtube.com/watch?v=DfToaJnUgsg', duration: '26:48', level: 2, type: 'sin saltos', active: true },
+      // Movilidad y yoga
+      { id: 'v26', cat: 'Movilidad y yoga', title: 'Ejercicios para estirar y aumentar tu movilidad, rutina rápida', channel: 'Entrena con Sergio Peinado', url: 'https://www.youtube.com/watch?v=Pnbwyxh4LJs', duration: '18:27', level: 1, type: 'movilidad', active: true },
+      { id: 'v27', cat: 'Movilidad y yoga', title: '25 min de yoga para flexibilidad suave, nivel 1', channel: 'Yoga con Baruc', url: 'https://www.youtube.com/watch?v=mcl6INlx6jc', duration: '26:58', level: 1, type: 'yoga', active: true },
+      { id: 'v28', cat: 'Movilidad y yoga', title: 'Yoga para flexibilidad de todo el cuerpo, para personas poco flexibles', channel: 'Anabel Otero', url: 'https://www.youtube.com/watch?v=vjnxxjeAdo0', duration: '30:01', level: 1, type: 'yoga', active: true },
+      { id: 'v29', cat: 'Movilidad y yoga', title: 'Movilidad para principiantes de 30 minutos, guiado', channel: 'Move With Mike', url: 'https://www.youtube.com/watch?v=ovUtlbbKb_4', duration: '30:50', level: 1, type: 'movilidad', active: true },
+      { id: 'v30', cat: 'Movilidad y yoga', title: 'Mejora tu flexibilidad y movilidad con yoga, práctica suave', channel: 'Xuan Lan Yoga', url: 'https://www.youtube.com/watch?v=S--ZUkV6CCo', duration: '33:21', level: 1, type: 'yoga', active: true },
+      { id: 'v31', cat: 'Movilidad y yoga', title: '30 min movilidad cuerpo completo, sesión guiada, todos los niveles', channel: 'PhysioWods - Ana Galeote', url: 'https://www.youtube.com/watch?v=vOeyCmY8Uzc', duration: '35:21', level: 1, type: 'movilidad', active: true },
+      // Preparación trekking
+      { id: 'v32', cat: 'Trekking', title: 'Entrenamiento de piernas completo, sin equipamiento', channel: 'GCN en Español', url: 'https://www.youtube.com/watch?v=CUBmHtG1gwE', duration: '19:59', level: 1, type: 'piernas', active: true },
+      { id: 'v33', cat: 'Trekking', title: 'Entrena todo el cuerpo en 30 min, total body training', channel: 'Javier Ordieres & Find Your Everest', url: 'https://www.youtube.com/watch?v=3THk157BSn4', duration: '32:57', level: 2, type: 'full body', active: true },
+      { id: 'v34', cat: 'Trekking', title: 'Entrenamiento para senderismo de gran recorrido', channel: 'Travesía Pirenaica', url: 'https://www.youtube.com/watch?v=LVWYbd4PjnQ', duration: '7:50', level: 1, type: 'complemento', active: true },
+      { id: 'v35', cat: 'Trekking', title: 'Cómo entrenar para subir montañas: entrenamiento de piernas', channel: 'Mon Allué', url: 'https://www.youtube.com/watch?v=TZP-zXy5IfA', duration: '5:32', level: 1, type: 'complemento', active: true }
+    ];
+
+    const BENCHMARK_TESTS = [
+      { id: 't1', name: '1. Flexiones máximas', unit: 'reps', desc: 'Pecho a un puño del suelo, cuerpo rígido; cortar al primer fallo técnico.', bilateral: false, lowerIsBetter: false },
+      { id: 't2', name: '2. Sentadilla búlgara máxima', unit: 'reps (izq/der)', desc: 'Pie trasero en la misma silla, sin apoyo de manos.', bilateral: true, lowerIsBetter: false },
+      { id: 't3', name: '3. Remo con banda', unit: 'reps', desc: 'Misma banda y mismo anclaje, cadencia 2-0-1-1, máximo de repeticiones.', bilateral: false, lowerIsBetter: false },
+      { id: 't4', name: '4. Plancha frontal', unit: 'segundos', desc: 'Segundos hasta que la cadera se hunda.', bilateral: false, lowerIsBetter: false },
+      { id: 't5', name: '5. Elevación de talones a una pierna', unit: 'reps (izq/der)', desc: 'Repeticiones hasta el fallo, por pierna.', bilateral: true, lowerIsBetter: false },
+      { id: 't6', name: '6. Escalón 20 cm (3 min @ 24/min)', unit: 'lpm (60s post)', desc: 'Frecuencia cardíaca del reloj a los 60 segundos de terminar. Menor es mejor.', bilateral: false, lowerIsBetter: true }
+    ];
+
+    // =========================================================================
+    // 2. ESTADO GLOBAL Y PERSISTENCIA (LOCALSTORAGE + RESPALDO JSON)
+    // =========================================================================
+
+    const STORAGE_KEY = 'recomposicion_andres_v1';
+
+    function getDefaultState() {
+      return {
+        selectedDate: getTodayISO(),
+        baseSteps: null, // promedio últimos 7 días
+        hasScale: true,
+        medicalChecklist: {
+          ecg: false,
+          ergometria: false,
+          lab: false,
+          creatineNotified: false
+        },
+        // Ajustes de dieta (ciclo 12 puede sumar +150 kcal en franja 2)
+        extraFranja2Kcal: 0,
+        // Valores editables de alimentos
+        foodOverrides: {},
+        verifiedFoods: { whey: false, yogur: false, leche: false },
+        // Escaleras de ejercicios elegidas por el usuario
+        exerciseLadders: {},
+        easyBWOverrides: {}, // ejercicios con rango 10-20
+        // Biblioteca de videos
+        videos: JSON.parse(JSON.stringify(INITIAL_VIDEOS)),
+        // Datos diarios indexados por fecha YYYY-MM-DD
+        days: {},
+        // Registros cerrados (líneas del apartado 9) indexados por fecha YYYY-MM-DD
+        logs: {},
+        // Pruebas de rendimiento indexadas por fecha YYYY-MM-DD
+        tests: {},
+        // Controles semanales de seguridad (indexados por lunes YYYY-MM-DD)
+        weeklyWellbeing: {},
+        // Revisiones de fin de ciclo guardadas
+        cycleReviews: {}
+      };
+    }
+
+    let appState = getDefaultState();
+    let activeTab = 'hoy';
+    let localStorageAvailable = true;
+
+    // Temporizador global
+    let timerInterval = null;
+    let timerSecondsLeft = 0;
+    let timerLabel = '';
+
+    // Metrónomo prueba 6 (24 subidas/min = 48 pasos/min o 1 subida cada 2.5s)
+    let metroInterval = null;
+    let metroRunning = false;
+    let audioCtx = null;
+
+    function getTodayISO() {
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth() + 1).padStart(2, '0');
+      const d = String(now.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    function initStorage() {
+      loadFromLocalStorage();
+      updateConnectionBadge();
+    }
+
+    function loadFromLocalStorage() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          mergeLoadedState(JSON.parse(raw));
+        }
+        localStorageAvailable = true;
+      } catch (e) {
+        localStorageAvailable = false;
+        console.error('Error leyendo localStorage:', e);
+      }
+    }
+
+    function mergeLoadedState(loaded) {
+      const def = getDefaultState();
+      appState = {
+        ...def,
+        ...loaded,
+        medicalChecklist: { ...def.medicalChecklist, ...(loaded.medicalChecklist || {}) },
+        foodOverrides: loaded.foodOverrides || {},
+        verifiedFoods: { ...def.verifiedFoods, ...(loaded.verifiedFoods || {}) },
+        exerciseLadders: loaded.exerciseLadders || {},
+        easyBWOverrides: loaded.easyBWOverrides || {},
+        videos: Array.isArray(loaded.videos) && loaded.videos.length ? loaded.videos : def.videos,
+        days: loaded.days || {},
+        logs: loaded.logs || {},
+        tests: loaded.tests || {},
+        weeklyWellbeing: loaded.weeklyWellbeing || {},
+        cycleReviews: loaded.cycleReviews || {}
+      };
+      if (!appState.selectedDate) appState.selectedDate = getTodayISO();
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+        localStorageAvailable = true;
+      } catch (e) {
+        localStorageAvailable = false;
+        console.error('Error guardando en localStorage:', e);
+        showToast('No se pudo guardar en localStorage. Exportá un respaldo JSON.');
+      }
+    }
+
+    // =========================================================================
+    // 3. MOTOR DETERMINISTA DEL CALENDARIO (APARTADO 4)
+    // =========================================================================
+
+    function parseISO(iso) {
+      const [y, m, d] = iso.split('-').map(Number);
+      return new Date(y, m - 1, d, 12, 0, 0);
+    }
+
+    function formatISO(date) {
+      const y = date.getFullYear();
+      const m = String(date.getMonth() + 1).padStart(2, '0');
+      const d = String(date.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    function diffDays(isoA, isoB) {
+      const a = parseISO(isoA);
+      const b = parseISO(isoB);
+      return Math.round((a - b) / (1000 * 60 * 60 * 24));
+    }
+
+    function getDayName(iso) {
+      const names = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+      return names[parseISO(iso).getDay()];
+    }
+
+    function getPlanContext(iso) {
+      const d = parseISO(iso);
+      const jsDay = d.getDay(); // 0 dom .. 6 sab
+      const planDay = jsDay === 0 ? 7 : jsDay; // D1..D7
+      const dayName = getDayName(iso);
+
+      // Fechas clave del calendario (Apartado 4)
+      // Semana 0: 2026-12-01 (martes D2) al 2026-12-06 (domingo D7)
+      // Ciclo 1 inicia lunes 2026-12-07
+      let cycle = 0;
+      let week = 0;
+      let phaseName = '';
+      let phaseNotes = '';
+      let specialMode = 'normal'; // 'normal' | 'free_day' | 'diet_2400' | 'maint_2500' | 'trekking' | 'stage2'
+      let trekkingDayNum = null;
+      let volumeMultiplier = 1.0;
+      let isTestDay = false;
+      let isReviewDay = false;
+      let reviewLabel = '';
+
+      if (iso < '2026-12-01') {
+        cycle = 0; week = 0;
+        phaseName = 'Previo al inicio';
+        phaseNotes = 'El plan comienza el 1 de diciembre de 2026.';
+      } else if (iso <= '2026-12-06') {
+        cycle = 0; week = 0;
+        phaseName = 'Semana 0 — Preparación y línea de base';
+        phaseNotes = 'Controles médicos y análisis; compra de balanza; pasos de base; medición inicial; prueba inicial el sábado 5/12; sesiones de técnica sin fallo; inicio de creatina tras extracción.';
+        if (iso === '2026-12-05') isTestDay = true;
+      } else {
+        // Semanas completas desde lunes 2026-12-07
+        const daysSinceC1 = diffDays(iso, '2026-12-07');
+        const totalWeeks = Math.floor(daysSinceC1 / 7); // 0-indexed desde C1 S1
+
+        if (totalWeeks < 4) {
+          // 7 dic 2026 al 3 ene 2027
+          cycle = 1; week = totalWeeks + 1;
+          phaseName = 'Ciclo 1 — Adaptación';
+          phaseNotes = 'Caminata larga de 90 min con 4 kg (+20-30 min/sem). Primeras 2 semanas sesiones al aire libre más cortas. Navidad y Año Nuevo son días libres.';
+        } else if (totalWeeks < 8) {
+          // 4 ene al 31 ene 2027
+          cycle = 2; week = totalWeeks - 4 + 1;
+          phaseName = 'Ciclo 2 — Progresión y preparación específica';
+          phaseNotes = 'Caminata larga de 2,5 a 4,5 h con mochila de 7-8 kg y escaleras. Subidas y bajadas de escalón con mochila en Fuerza A y C.';
+        } else if (totalWeeks < 12) {
+          // 1 feb al 28 feb 2027
+          cycle = 3; week = totalWeeks - 8 + 1;
+          phaseName = 'Ciclo 3 — Descarga, viaje y regreso';
+          if (iso >= '2027-02-01' && iso <= '2027-02-07') {
+            specialMode = 'diet_2400';
+            volumeMultiplier = 0.5;
+            phaseNotes = '1 al 7 de febrero: Fuerza al 50 % del volumen con misma intensidad; caminata sábado 90 min; dieta en 2.400 kcal.';
+          } else if (iso >= '2027-02-08' && iso <= '2027-02-10') {
+            specialMode = 'maint_2500';
+            phaseNotes = '8 al 10 de febrero: Movilidad y caminatas cortas; mantenimiento (2.500 kcal).';
+          } else if (iso >= '2027-02-11' && iso <= '2027-02-18') {
+            specialMode = 'trekking';
+            trekkingDayNum = diffDays(iso, '2027-02-11') + 1;
+            phaseNotes = 'Circuito O Torres del Paine (93 km). Sin déficit ni ventana horaria. Mantener creatina e hidratación.';
+          } else if (iso >= '2027-02-19' && iso <= '2027-02-21') {
+            specialMode = 'maint_2500';
+            phaseNotes = '19 al 21 de febrero: Mantenimiento (2.500 kcal), caminatas y movilidad.';
+          } else {
+            volumeMultiplier = 0.8;
+            phaseNotes = '22 al 28 de febrero: Vuelta al plan de comidas; fuerza al 80 % del volumen previo. Medición del 22 se registra pero no se interpreta.';
+          }
+        } else if (totalWeeks < 16) {
+          // 1 mar al 28 mar 2027
+          cycle = 4; week = totalWeeks - 12 + 1;
+          phaseName = 'Ciclo 4 — Nueva línea de base y fuerza a pleno';
+          phaseNotes = 'Nueva línea de base el 1 de marzo; fuerza a pleno; caminata larga opcional cada dos semanas (2 horas).';
+        } else if (totalWeeks < 20) {
+          // 29 mar al 25 abr 2027
+          cycle = 5; week = totalWeeks - 16 + 1;
+          phaseName = 'Ciclo 5 — Progresión';
+          phaseNotes = 'Bloque de recomposición con fuerza a pleno (3-4 series, biseries).';
+        } else if (totalWeeks < 24) {
+          // 26 abr al 23 may 2027
+          cycle = 6; week = totalWeeks - 20 + 1;
+          phaseName = 'Ciclo 6 — Cierre Etapa 1';
+          phaseNotes = 'Último ciclo de Etapa 1 antes de la revisión del lunes 24 de mayo.';
+        } else if (iso >= '2027-05-24' && iso <= '2027-05-31') {
+          cycle = 6; week = 5;
+          specialMode = 'maint_2500';
+          phaseName = 'Mantenimiento de transición (24 al 31 de mayo)';
+          phaseNotes = 'Semana de mantenimiento (2.500 kcal) tras cierre de Etapa 1.';
+        } else {
+          // Desde junio 2027: Etapa 2
+          const weeksStage2 = Math.floor(diffDays(iso, '2027-06-01') / 7);
+          cycle = 7 + Math.floor(weeksStage2 / 4);
+          week = (weeksStage2 % 4) + 1;
+          specialMode = 'stage2';
+          phaseName = 'Etapa 2 — Definición hacia 10 %';
+          phaseNotes = 'Bloques de déficit de 4 a 6 semanas alternados con 1 semana de mantenimiento. Proteína 2,2-2,5 g/kg.';
+        }
+      }
+
+      // Navidad y Año Nuevo son días libres
+      if (iso === '2026-12-25' || iso === '2027-01-01') {
+        specialMode = 'free_day';
+        phaseNotes += ' Hoy es día libre festivo.';
+      }
+
+      // Semana 4 de cada ciclo (salvo ciclo 3): volumen -30% y sábado es Prueba
+      if (cycle >= 1 && cycle !== 3 && week === 4 && iso <= '2027-05-23') {
+        volumeMultiplier = 0.7;
+        if (planDay === 6) isTestDay = true;
+      }
+
+      // Fechas exactas de revisión de fin de ciclo
+      const reviewDates = {
+        '2027-01-04': 'Revisión C1 (compara contra Semana 0 y prueba del 5/12)',
+        '2027-02-01': 'Revisión C2 (no cambia calorías del Ciclo 3)',
+        '2027-03-01': 'Revisión C3 (sin prueba; fija nueva línea de base)',
+        '2027-03-29': 'Revisión C4 (prueba compara contra Ciclo 2)',
+        '2027-04-26': 'Revisión C5',
+        '2027-05-24': 'Revisión C6 — Cierre de Etapa 1 (evalúa inicio Etapa 2)'
+      };
+      if (reviewDates[iso]) {
+        isReviewDay = true;
+        reviewLabel = reviewDates[iso];
+      }
+
+      const code = `C${cycle} S${week} D${planDay}`;
+      return {
+        iso,
+        dayName,
+        planDay, // 1=Lun .. 7=Dom
+        cycle,
+        week,
+        code,
+        phaseName,
+        phaseNotes,
+        specialMode,
+        trekkingDayNum,
+        volumeMultiplier,
+        isTestDay,
+        isReviewDay,
+        reviewLabel,
+        isWeighDay: [1, 3, 5].includes(planDay),
+        isFatDay: planDay === 1,
+        isFriday: planDay === 5,
+        isWeekend: planDay === 6 || planDay === 7,
+        isWeek4Friday: (cycle >= 1 && cycle !== 3 && week === 4 && planDay === 5) || (iso === '2026-12-04')
+      };
+    }
+
+    // Cálculo de meta de pasos (Apartado 5)
+    function getStepsTarget(iso) {
+      const base = Number(appState.baseSteps);
+      if (!base || isNaN(base)) return 10000;
+      if (base >= 9000) return 10000;
+      if (iso >= '2027-01-04') return 10000;
+      if (iso < '2026-12-01') return Math.min(10000, base);
+
+      // Semanas transcurridas desde lunes 30 nov 2026 (semana 0)
+      const weeksElapsed = Math.max(0, Math.floor(diffDays(iso, '2026-11-30') / 7));
+      return Math.min(10000, base + weeksElapsed * 1000);
+    }
+
+    // =========================================================================
+    // 4. LÓGICA DE SESIÓN DE ENTRENAMIENTO (APARTADO 8)
+    // =========================================================================
+
+    function getSessionInfo(iso) {
+      const ctx = getPlanContext(iso);
+      const dayData = appState.days[iso] || {};
+
+      if (ctx.specialMode === 'trekking') {
+        return {
+          type: `Trekking día ${ctx.trekkingDayNum}`,
+          mode: 'trekking',
+          desc: 'Jornada de caminata en Circuito O Torres del Paine.'
+        };
+      }
+
+      if (ctx.isTestDay) {
+        return {
+          type: 'Prueba',
+          mode: 'test',
+          desc: 'Prueba de rendimiento (6 ejercicios). Mañana, en ayunas, tras calentamiento de 10 min y 3 min entre pruebas.'
+        };
+      }
+
+      // Fechas especiales 8-10 feb y 19-21 feb
+      if (ctx.specialMode === 'maint_2500') {
+        return {
+          type: 'Recuperación',
+          mode: 'video_mobility',
+          desc: 'Movilidad y caminatas cortas durante mantenimiento.'
+        };
+      }
+
+      const movedWalkToSunday = Boolean(dayData.movedWalkToSunday);
+      // Revisar si el sábado anterior movió la caminata al domingo
+      const prevSatISO = formatISO(new Date(parseISO(iso).getTime() - 86400000));
+      const satMovedWalk = ctx.planDay === 7 && Boolean((appState.days[prevSatISO] || {}).movedWalkToSunday);
+
+      switch (ctx.planDay) {
+        case 1: return { type: 'Fuerza A', mode: 'strength', routineKey: 'Fuerza A', desc: 'Tren inferior unilateral y tobillo (19 a 20 h).' };
+        case 2: return { type: 'Fuerza B', mode: 'strength', routineKey: 'Fuerza B', desc: 'Tren superior de empuje y tracción (19 a 20 h).' };
+        case 3: return { type: 'HIIT', mode: 'hiit', desc: 'HIIT o circuito 20-25 min + movilidad (video).' };
+        case 4: return { type: 'Fuerza C', mode: 'strength', routineKey: 'Fuerza C', desc: 'Tren inferior cadena posterior y bajadas (19 a 20 h).' };
+        case 5: return { type: 'Fuerza D', mode: 'strength', routineKey: 'Fuerza D', desc: 'Tren superior con brazos y core (19 a 20 h).' };
+        case 6:
+          if (movedWalkToSunday) {
+            return { type: 'HIIT', mode: 'hiit', desc: 'Reemplazo de sábado: HIIT o caminata de 45 min (caminata larga movida al domingo).' };
+          }
+          return { type: 'Caminata larga', mode: 'walk', desc: getLongWalkSpec(ctx) };
+        case 7:
+          if (satMovedWalk) {
+            return { type: 'Caminata larga', mode: 'walk', desc: getLongWalkSpec(ctx) + ' (movida desde el sábado).' };
+          }
+          return { type: 'Recuperación', mode: 'video_mobility', desc: 'Recuperación activa, movilidad o yoga (video).' };
+      }
+    }
+
+    function getLongWalkSpec(ctx) {
+      if (ctx.cycle === 0) return 'Caminata suave de reconocimiento (45-60 min).';
+      if (ctx.cycle === 1) {
+        const mins = 90 + (ctx.week - 1) * 25;
+        return `Caminata larga en ayunas: ~${mins} min con mochila de 4 kg.`;
+      }
+      if (ctx.cycle === 2) {
+        const hours = [2.5, 3.0, 3.5, 4.0][ctx.week - 1] || 3;
+        return `Caminata larga en ayunas: ${hours} h con mochila de 7-8 kg e incluir tramos de escaleras.`;
+      }
+      if (ctx.cycle === 3) {
+        return 'Caminata larga de descarga: 90 min.';
+      }
+      return 'Caminata larga opcional (cada 2 semanas): 2 horas.';
+    }
+
+    function getVolumeSpec(ctx, dayData) {
+      if (ctx.cycle === 0) {
+        return { series: 2, rir: '3-4 (técnica sin fallo)', rest: 75, superset: false, note: 'Semana 0: técnica limpia sin acercarse al fallo.' };
+      }
+      let baseSeries = ctx.cycle === 1 ? 3 : 4;
+      let series = Math.max(1, Math.floor(baseSeries * ctx.volumeMultiplier));
+
+      // Ajuste por fatiga >= 8 o sueño < 6 h (Apartado 8.4)
+      const preFatigue = Number(dayData.preFatigue || dayData.fatigue || 0);
+      const sleep = Number(dayData.sleep || 0);
+      let fatigueWarning = '';
+      if ((preFatigue >= 8) || (sleep > 0 && sleep < 6)) {
+        series = Math.max(1, series - 1);
+        fatigueWarning = 'Cansancio ≥ 8 o sueño < 6 h: se reduce 1 serie por ejercicio (o cambiar por recuperación activa).';
+      }
+
+      const isSuperset = ctx.cycle >= 2;
+      const rir = ctx.cycle === 1 ? '2-3 RIR' : '0-2 RIR';
+      const rest = 75; // 60 a 90 s
+
+      return { series, rir, rest, superset: isSuperset, fatigueWarning };
+    }
+
+    // =========================================================================
+    // 5. MOTOR DE ALIMENTACIÓN Y CÁLCULO DE MACROS (APARTADOS 6 Y 7)
+    // =========================================================================
+
+    function getFoodItem(id) {
+      const base = DEFAULT_FOOD_REF[id];
+      if (!base) return null;
+      const ov = appState.foodOverrides[id] || {};
+      return {
+        ...base,
+        kcal: ov.kcal !== undefined ? Number(ov.kcal) : base.kcal,
+        prot: ov.prot !== undefined ? Number(ov.prot) : base.prot
+      };
+    }
+
+    function calcItemsNutrition(items) {
+      let totalKcal = 0;
+      let totalProt = 0;
+      (items || []).forEach(entry => {
+        const ref = getFoodItem(entry.id);
+        if (!ref) return;
+        const factor = ref.unit === '100g' ? (Number(entry.qty) / 100) : Number(entry.qty);
+        totalKcal += ref.kcal * factor;
+        totalProt += ref.prot * factor;
+      });
+      return {
+        kcal: Math.round(totalKcal),
+        prot: Math.round(totalProt)
+      };
+    }
+
+    function getSlotTargets(iso) {
+      const ctx = getPlanContext(iso);
+      const extraF2 = Number(appState.extraFranja2Kcal || 0);
+
+      if (ctx.specialMode === 'trekking') {
+        return { mode: 'trekking', slots: [], dayMaxKcal: null, dayMinProt: 130, label: 'Modo Trekking: sin déficit ni ventana horaria. Apuntar a 130-160 g de proteína.' };
+      }
+      if (ctx.specialMode === 'diet_2400') {
+        return { mode: 'free_kcal', slots: [], dayMaxKcal: 2400, dayMinProt: 160, label: 'Descarga pre-viaje: 2.400 kcal libres (sin menú canónico).' };
+      }
+      if (ctx.specialMode === 'maint_2500') {
+        return { mode: 'free_kcal', slots: [], dayMaxKcal: 2500, dayMinProt: 160, label: 'Mantenimiento: 2.500 kcal libres (sin menú canónico).' };
+      }
+      if (ctx.specialMode === 'free_day' || ctx.isWeekend) {
+        return { mode: 'weekend', slots: [], dayMaxKcal: null, dayMinProt: 160, label: 'Día libre: empezar cada comida con ~40 g de proteína.' };
+      }
+
+      if (ctx.isFriday) {
+        return {
+          mode: 'friday',
+          dayMaxKcal: 1500 + extraF2,
+          dayMinProt: 120,
+          label: 'Viernes: franjas 1, 2 y 3 (hasta 1.500 kcal y 120 g proteína) + cena social libre ("salida").',
+          slots: [
+            { num: 1, title: 'Franja 1 (13:00 h · Oficina)', maxKcal: 350, minProt: 30 },
+            { num: 2, title: 'Franja 2 (15:30 h · Casa)', maxKcal: 850 + extraF2, minProt: 65 },
+            { num: 3, title: 'Franja 3 (18:00 h · Pre-entreno)', maxKcal: 300, minProt: 25 }
+          ]
+        };
+      }
+
+      // Lunes a Jueves
+      return {
+        mode: 'weekday',
+        dayMaxKcal: 1800 + extraF2,
+        dayMinProt: 160,
+        label: `Lunes a jueves: 4 franjas (tope ${1800 + extraF2} kcal y piso 160 g proteína).`,
+        slots: [
+          { num: 1, title: 'Franja 1 (13:00 h · Oficina)', maxKcal: 350, minProt: 30 },
+          { num: 2, title: 'Franja 2 (15:30 h · Casa)', maxKcal: 850 + extraF2, minProt: 65 },
+          { num: 3, title: 'Franja 3 (18:00 h · Pre-entreno)', maxKcal: 300, minProt: 25 },
+          { num: 4, title: 'Franja 4 (20:30 h · Post-entreno)', maxKcal: 300, minProt: 40 }
+        ]
+      };
+    }
+
+    // Sugerencia por defecto según rotación de cocción (Apartado 6.3.5)
+    function getDefaultSlotSuggestions(iso) {
+      const ctx = getPlanContext(iso);
+      const prevISO = formatISO(new Date(parseISO(iso).getTime() - 86400000));
+      const prevDay = appState.days[prevISO] || {};
+      const prevLog = appState.logs[prevISO];
+
+      let f2Default = '2A';
+      if (ctx.planDay === 2) {
+        // Martes: recalienta lo del lunes si hubo
+        const monF2 = prevDay.meals?.[2]?.code || (prevLog ? extractF2FromLog(prevLog) : null);
+        f2Default = monF2 && !monF2.includes('sust') ? monF2 : '2A';
+      } else if (ctx.planDay === 3) {
+        f2Default = '2D';
+      } else if (ctx.planDay === 4) {
+        // Jueves: recalienta lo del miércoles
+        const wedF2 = prevDay.meals?.[2]?.code || (prevLog ? extractF2FromLog(prevLog) : null);
+        f2Default = wedF2 && !wedF2.includes('sust') ? wedF2 : '2D';
+      } else if (ctx.planDay === 5) {
+        f2Default = '2C';
+      }
+
+      return { 1: '1A', 2: f2Default, 3: '3A', 4: '4B' };
+    }
+
+    function extractF2FromLog(line) {
+      if (!line) return null;
+      const parts = line.split(' | ');
+      if (parts.length < 6) return null;
+      const codes = parts[5].split(' ');
+      return codes.find(c => c.startsWith('2')) || null;
+    }
+
+    // Evaluación completa de las comidas de un día y reglas 6.3 / 6.5
+    function evaluateDayMeals(iso) {
+      const targets = getSlotTargets(iso);
+      const dayData = appState.days[iso] || {};
+      const meals = dayData.meals || {};
+      const violations = [];
+      let totalKcal = 0;
+      let totalProt = 0;
+      let wheyOptionsCount = 0;
+      let wheyMeasuresCount = 0;
+      let tunaOptionsCount = 0;
+
+      // Arrastre entre franjas (Apartado 6.5.4 y 6.5.5)
+      let carryProtDeficit = 0;
+      let carryKcalExcess = 0;
+
+      const slotDetails = targets.slots.map(slot => {
+        const entry = meals[slot.num];
+        const effectiveMaxKcal = Math.max(0, slot.maxKcal - carryKcalExcess);
+        const effectiveMinProt = slot.minProt + carryProtDeficit;
+
+        let kcal = 0;
+        let prot = 0;
+        let code = '-';
+        let name = 'Sin seleccionar';
+        let isCustom = false;
+        let tags = [];
+
+        if (entry && entry.type === 'custom' && Array.isArray(entry.items) && entry.items.length > 0) {
+          const calc = calcItemsNutrition(entry.items);
+          kcal = calc.kcal;
+          prot = calc.prot;
+          code = `${slot.num} sust.`;
+          name = 'Sustitución personalizada';
+          isCustom = true;
+          entry.items.forEach(it => {
+            if (it.id === 'whey_medida') { wheyOptionsCount++; wheyMeasuresCount += Number(it.qty); }
+            if (it.id === 'lata_atun' || it.id === 'atun_100') tunaOptionsCount++;
+          });
+        } else if (entry && entry.code) {
+          const opt = (CANONICAL_OPTIONS[slot.num] || []).find(o => o.code === entry.code);
+          if (opt) {
+            const calc = calcItemsNutrition(opt.items);
+            kcal = calc.kcal;
+            prot = calc.prot;
+            code = opt.code;
+            name = opt.name;
+            tags = opt.tags || [];
+            if (tags.includes('whey')) {
+              wheyOptionsCount++;
+              const wItem = opt.items.find(i => i.id === 'whey_medida');
+              wheyMeasuresCount += wItem ? Number(wItem.qty) : 1;
+            }
+            if (tags.includes('atun')) tunaOptionsCount++;
+          }
+        }
+
+        if (entry) {
+          totalKcal += kcal;
+          totalProt += prot;
+
+          // Calcular exceso kcal y faltante prot para la siguiente franja
+          carryKcalExcess = kcal > effectiveMaxKcal ? (kcal - effectiveMaxKcal) : 0;
+          carryProtDeficit = prot < effectiveMinProt ? (effectiveMinProt - prot) : 0;
+        } else {
+          carryKcalExcess = 0;
+          carryProtDeficit = 0;
+        }
+
+        return {
+          ...slot,
+          entry,
+          code,
+          name,
+          kcal,
+          prot,
+          isCustom,
+          effectiveMaxKcal,
+          effectiveMinProt,
+          kcalOk: !entry || kcal <= effectiveMaxKcal,
+          protOk: !entry || prot >= effectiveMinProt
+        };
+      });
+
+      // Para días libres / 2400 / 2500 / trekking donde se cargan ítems libres
+      if (targets.slots.length === 0 && Array.isArray(dayData.freeItems) && dayData.freeItems.length > 0) {
+        const calc = calcItemsNutrition(dayData.freeItems);
+        totalKcal = calc.kcal;
+        totalProt = calc.prot;
+      }
+
+      // Regla 1: Una sola opción con whey por día y máximo 2 medidas
+      if (wheyOptionsCount > 1) {
+        violations.push('Regla 6.3.1: Elegiste más de una opción con whey en el día (máximo 1 opción con whey por día).');
+      }
+      if (wheyMeasuresCount > 2) {
+        violations.push('Regla 6.3.1: Superaste el máximo de 2 medidas de whey en el día.');
+      }
+
+      // Regla 3: Una sola opción con atún por día
+      if (tunaOptionsCount > 1) {
+        violations.push('Regla 6.3.3: Elegiste más de una opción con atún en el día (3C, 4D o 4E).');
+      }
+
+      // Regla 4: Franja 2 no repite la misma opción más de 2 días seguidos
+      const todayF2 = meals[2]?.code;
+      if (todayF2 && !todayF2.includes('sust')) {
+        const dMinus1 = formatISO(new Date(parseISO(iso).getTime() - 86400000));
+        const dMinus2 = formatISO(new Date(parseISO(iso).getTime() - 2 * 86400000));
+        const f2_1 = appState.days[dMinus1]?.meals?.[2]?.code || extractF2FromLog(appState.logs[dMinus1]);
+        const f2_2 = appState.days[dMinus2]?.meals?.[2]?.code || extractF2FromLog(appState.logs[dMinus2]);
+        if (f2_1 === todayF2 && f2_2 === todayF2) {
+          violations.push(`Regla 6.3.4: La opción ${todayF2} en franja 2 se repite 3 días seguidos (máximo 2 días seguidos).`);
+        }
+      }
+
+      // Alcohol semanal (Apartado 6.6)
+      const alcoholInfo = evaluateWeeklyAlcohol(iso);
+      if (alcoholInfo.warnings.length > 0) {
+        violations.push(...alcoholInfo.warnings);
+      }
+
+      return {
+        targets,
+        slotDetails,
+        totalKcal,
+        totalProt,
+        violations,
+        alcoholInfo
+      };
+    }
+
+    function evaluateWeeklyAlcohol(iso) {
+      const ctx = getPlanContext(iso);
+      const d = parseISO(iso);
+      const dayOffset = ctx.planDay - 1; // 0 = lunes
+      const monday = new Date(d.getTime() - dayOffset * 86400000);
+
+      let weekDrinks = 0;
+      const warnings = [];
+
+      for (let i = 0; i < 7; i++) {
+        const curISO = formatISO(new Date(monday.getTime() + i * 86400000));
+        const curCtx = getPlanContext(curISO);
+        const drinks = Number(appState.days[curISO]?.alcoholDrinks || 0);
+        if (drinks > 0) {
+          weekDrinks += drinks;
+          if (curISO === iso) {
+            if (curCtx.planDay <= 4) {
+              warnings.push('Regla 6.6: Cero alcohol de lunes a jueves.');
+            } else if (curCtx.planDay === 7) {
+              warnings.push('Regla 6.6: Domingo sin alcohol (por la medición del lunes).');
+            } else if (curCtx.isWeek4Friday) {
+              warnings.push('Regla 6.6: Viernes de semana 4 sin alcohol (mañana hay prueba de rendimiento).');
+            } else if (drinks > 2) {
+              warnings.push('Regla 6.6: Máximo 2 medidas de alcohol por salida.');
+            }
+          }
+        }
+      }
+
+      if (weekDrinks > 4) {
+        warnings.push(`Regla 6.6: Superaste el tope semanal de 4 medidas de alcohol (llevás ${weekDrinks}).`);
+      }
+
+      return { weekDrinks, warnings };
+    }
+
+    // =========================================================================
+    // 6. MEDICIONES, TENDENCIAS Y ALERTAS DE SEGURIDAD (APARTADOS 10 Y 14)
+    // =========================================================================
+
+    function getMeasurementStats() {
+      // Recopilar todos los pesajes y lecturas de grasa desde days y logs
+      const allDates = Array.from(new Set([...Object.keys(appState.days), ...Object.keys(appState.logs)])).sort();
+      const weights = []; // { iso, val, valid }
+      const fats = [];    // { iso, val, valid, baseline }
+
+      allDates.forEach(iso => {
+        const ctx = getPlanContext(iso);
+        const d = appState.days[iso] || {};
+        if (d.weight !== undefined && d.weight !== null && d.weight !== '') {
+          const w = Number(String(d.weight).replace(',', '.'));
+          if (!isNaN(w) && w > 0) {
+            weights.push({ iso, val: w, valid: appState.hasScale && !d.noScale });
+          }
+        }
+        if (ctx.isFatDay && d.fatAvg !== undefined && d.fatAvg !== null && d.fatAvg !== '') {
+          const f = Number(String(d.fatAvg).replace(',', '.'));
+          if (!isNaN(f) && f > 0) {
+            // La medición del 22 de febrero se registra pero no se interpreta
+            const isFeb22 = (iso === '2027-02-22');
+            fats.push({ iso, val: f, valid: Boolean(d.fatValid) && !isFeb22, isFeb22 });
+          }
+        }
+      });
+
+      // Agrupar pesajes válidos por semana (lunes ISO)
+      const weeklyWeightsMap = {};
+      weights.filter(w => w.valid).forEach(w => {
+        const ctx = getPlanContext(w.iso);
+        const d = parseISO(w.iso);
+        const monISO = formatISO(new Date(d.getTime() - (ctx.planDay - 1) * 86400000));
+        if (!weeklyWeightsMap[monISO]) weeklyWeightsMap[monISO] = [];
+        weeklyWeightsMap[monISO].push(w.val);
+      });
+
+      const weeklyWeights = Object.keys(weeklyWeightsMap).sort().map((monISO, idx, arr) => {
+        const vals = weeklyWeightsMap[monISO];
+        const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+        // Promedio móvil de 4 semanas
+        const sliceStart = Math.max(0, idx - 3);
+        const prevWeeks = arr.slice(sliceStart, idx + 1).map(k => {
+          const v = weeklyWeightsMap[k];
+          return v.reduce((a, b) => a + b, 0) / v.length;
+        });
+        const ma4 = prevWeeks.reduce((a, b) => a + b, 0) / prevWeeks.length;
+        return { monISO, avg, count: vals.length, ma4 };
+      });
+
+      // Grasa válida con promedio móvil de 4 semanas
+      const validFats = fats.filter(f => f.valid).map((f, idx, arr) => {
+        const slice = arr.slice(Math.max(0, idx - 3), idx + 1);
+        const ma4 = slice.reduce((a, b) => a + b.val, 0) / slice.length;
+        return { ...f, ma4 };
+      });
+
+      return { weights, fats, weeklyWeights, validFats };
+    }
+
+    function checkAutomaticSafetyAlerts() {
+      const alerts = [];
+      const sortedDates = Object.keys(appState.days).sort();
+      const recent7 = sortedDates.slice(-7);
+
+      // 1. Cansancio >= 7 durante 7 días seguidos
+      if (recent7.length === 7) {
+        const highFatigue = recent7.every(iso => Number(appState.days[iso]?.fatigue || 0) >= 7);
+        if (highFatigue) {
+          alerts.push('Alerta de recuperación: cansancio ≥ 7 durante 7 días seguidos. Considerá volver a mantenimiento 1-2 semanas y consultar médico/nutricionista.');
+        }
+      }
+
+      // 2. Sueño < 6 horas sostenido (5 de 7 días)
+      if (recent7.length >= 5) {
+        const lowSleepDays = recent7.filter(iso => {
+          const s = Number(String(appState.days[iso]?.sleep || '').replace(',', '.'));
+          return s > 0 && s < 6;
+        });
+        if (lowSleepDays.length >= 5) {
+          alerts.push('Alerta de sueño: menos de 6 horas en 5 de los últimos 7 días. Considerá semana de mantenimiento y revisión profesional.');
+        }
+      }
+
+      // 3. Pérdida de peso > 1% semanal durante dos semanas seguidas
+      const { weeklyWeights } = getMeasurementStats();
+      if (weeklyWeights.length >= 3) {
+        const w0 = weeklyWeights[weeklyWeights.length - 3].avg;
+        const w1 = weeklyWeights[weeklyWeights.length - 2].avg;
+        const w2 = weeklyWeights[weeklyWeights.length - 1].avg;
+        const drop1 = (w0 - w1) / w0;
+        const drop2 = (w1 - w2) / w1;
+        if (drop1 > 0.01 && drop2 > 0.01) {
+          alerts.push('Alerta de descenso rápido: pérdida de peso > 1 % semanal durante 2 semanas seguidas. Sugerido volver a mantenimiento 1-2 semanas.');
+        }
+      }
+
+      // 4. Control semanal de bienestar marcado
+      const wbKeys = Object.keys(appState.weeklyWellbeing).sort();
+      if (wbKeys.length > 0) {
+        const lastWb = appState.weeklyWellbeing[wbKeys[wbKeys.length - 1]];
+        if (lastWb && (lastWb.libido || lastWb.mood || lastWb.cold || lastWb.jointPain || lastWb.foodGuilt)) {
+          alerts.push('Alerta de bienestar semanal: marcaste síntomas de fatiga sistémica/RED-S. Evaluá una semana de mantenimiento y consulta médica.');
+        }
+      }
+
+      return alerts;
+    }
+
+    // =========================================================================
+    // 7. GENERACIÓN E IMPORTACIÓN DE LÍNEA DE REGISTRO (APARTADO 9)
+    // =========================================================================
+
+    function formatNumberES(num, decimals = null) {
+      if (num === null || num === undefined || num === '' || isNaN(Number(num))) return '-';
+      const n = Number(num);
+      if (decimals !== null) {
+        return n.toFixed(decimals).replace('.', ',');
+      }
+      // Entero con punto de miles
+      return Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    }
+
+    function generateLogLine(iso) {
+      const ctx = getPlanContext(iso);
+      const dayData = appState.days[iso] || {};
+      const session = getSessionInfo(iso);
+
+      // 1. FECHA
+      const fFecha = iso;
+      // 2. CICLO-SEMANA-DÍA
+      const fCsd = ctx.code;
+      // 3. SESIÓN
+      const fSesion = session.type;
+
+      // 4. VIDEO y 5. REPETICIONES
+      let fVideo = '-';
+      let fReps = '-';
+
+      if (session.mode === 'test') {
+        const testRes = appState.tests[iso];
+        if (testRes) {
+          const parts = [];
+          if (testRes.t1) parts.push(`flex ${testRes.t1}`);
+          if (testRes.t2_l || testRes.t2_r) parts.push(`búlg ${testRes.t2_l || '-'}/${testRes.t2_r || '-'}`);
+          if (testRes.t3) parts.push(`remo ${testRes.t3}`);
+          if (testRes.t4) parts.push(`plancha ${testRes.t4}s`);
+          if (testRes.t5_l || testRes.t5_r) parts.push(`talones ${testRes.t5_l || '-'}/${testRes.t5_r || '-'}`);
+          if (testRes.t6) parts.push(`fc60 ${testRes.t6}`);
+          if (parts.length) fReps = parts.join('; ');
+        }
+      } else if (dayData.usedFullVideoId) {
+        const vid = appState.videos.find(v => v.id === dayData.usedFullVideoId);
+        fVideo = vid ? vid.title.slice(0, 32) : '-';
+        if (dayData.videoRepsNote && dayData.videoRepsNote.trim()) {
+          fReps = dayData.videoRepsNote.trim();
+        }
+      } else if (session.mode === 'strength' && dayData.workoutSets) {
+        const routine = WORKOUT_ROUTINES[session.routineKey];
+        if (routine) {
+          const exStrings = [];
+          routine.exercises.forEach(ex => {
+            const setsArr = dayData.workoutSets[ex.id];
+            if (Array.isArray(setsArr) && setsArr.length > 0) {
+              const formattedSets = setsArr
+                .map(s => {
+                  if (ex.unilateral) {
+                    if (s.l || s.r) return `${s.l || '-'}/${s.r || '-'}`;
+                    return null;
+                  } else {
+                    return s.reps ? `${s.reps}` : null;
+                  }
+                })
+                .filter(Boolean);
+              if (formattedSets.length > 0) {
+                exStrings.push(`${ex.abbr} ${formattedSets.join(' ')}`);
+              }
+            }
+          });
+          if (exStrings.length > 0) fReps = exStrings.join('; ');
+        }
+      }
+
+      // 6. COMIDAS
+      // Regla: si el usuario no cargó qué comió, se dan por cumplidas las opciones propuestas para ese día.
+      let fComidas = '-';
+      const targets = getSlotTargets(iso);
+      if (targets.slots.length > 0) {
+        const defaults = getDefaultSlotSuggestions(iso);
+        const mealCodes = targets.slots.map(slot => {
+          const m = dayData.meals?.[slot.num];
+          if (!m) return defaults[slot.num];
+          if (m.type === 'custom') return `${slot.num} sust.`;
+          return m.code || defaults[slot.num];
+        });
+        if (ctx.isFriday) mealCodes.push('salida');
+        fComidas = mealCodes.join(' ');
+      }
+
+      // 7. PASOS
+      const fPasos = dayData.steps ? formatNumberES(dayData.steps) : '-';
+
+      // 8. SUEÑO
+      const sleepNum = dayData.sleep !== undefined && dayData.sleep !== '' ? Number(String(dayData.sleep).replace(',', '.')) : NaN;
+      const fSueno = !isNaN(sleepNum) ? formatNumberES(sleepNum, 1) : '-';
+
+      // 9. CANSANCIO
+      const fCansancio = dayData.fatigue ? String(dayData.fatigue) : '-';
+
+      // 10. PESO (lunes, miércoles y viernes)
+      let fPeso = '-';
+      if (ctx.isWeighDay && dayData.weight !== undefined && dayData.weight !== '') {
+        const wNum = Number(String(dayData.weight).replace(',', '.'));
+        if (!isNaN(wNum)) fPeso = formatNumberES(wNum, 1);
+      }
+
+      // 11. GRASA (solo los lunes)
+      let fGrasa = '-';
+      if (ctx.isFatDay && dayData.fatAvg !== undefined && dayData.fatAvg !== '') {
+        const gNum = Number(String(dayData.fatAvg).replace(',', '.'));
+        if (!isNaN(gNum)) fGrasa = formatNumberES(gNum, 1);
+      }
+
+      // 12. NOTA
+      const notesList = [];
+      if (dayData.note && dayData.note.trim()) notesList.push(dayData.note.trim());
+      if (ctx.isFatDay && dayData.fatAvg && !dayData.fatValid && !notesList.some(n => n.includes('no válida'))) {
+        notesList.push('no válida');
+      }
+      if ((!appState.hasScale || dayData.noScale) && ctx.isWeighDay && !notesList.some(n => n.includes('sin balanza'))) {
+        notesList.push('sin balanza');
+      }
+      if (ctx.isReviewDay && !notesList.some(n => n.includes('Revisión'))) {
+        notesList.push(`Revisión C${ctx.cycle}`);
+      }
+      const fNota = notesList.length > 0 ? notesList.join('; ') : '-';
+
+      return [fFecha, fCsd, fSesion, fVideo, fReps, fComidas, fPasos, fSueno, fCansancio, fPeso, fGrasa, fNota].join(' | ');
+    }
+
+    // Importador de líneas de texto (Apartado 9 y 15)
+    function importLogLines(rawText) {
+      const lines = rawText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      let importedCount = 0;
+      let errors = [];
+
+      lines.forEach((line, idx) => {
+        const parts = line.split(' | ').map(p => p.trim());
+        if (parts.length !== 12) {
+          errors.push(`Línea ${idx + 1}: se esperaban 12 campos separados por " | ", se encontraron ${parts.length}.`);
+          return;
+        }
+        const [fecha, csd, sesion, video, reps, comidas, pasos, sueno, cansancio, peso, grasa, nota] = parts;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
+          errors.push(`Línea ${idx + 1}: fecha inválida (${fecha}).`);
+          return;
+        }
+
+        const existing = appState.days[fecha] || {};
+        const parsedDay = { ...existing };
+
+        // Pasos
+        if (pasos !== '-') {
+          parsedDay.steps = Number(pasos.replace(/\./g, ''));
+        }
+        // Sueño
+        if (sueno !== '-') {
+          parsedDay.sleep = Number(sueno.replace(',', '.'));
+        }
+        // Cansancio
+        if (cansancio !== '-') {
+          parsedDay.fatigue = Number(cansancio);
+        }
+        // Peso
+        if (peso !== '-') {
+          parsedDay.weight = Number(peso.replace(',', '.'));
+        }
+        // Grasa
+        if (grasa !== '-') {
+          parsedDay.fatAvg = Number(grasa.replace(',', '.'));
+          parsedDay.fatValid = !nota.toLowerCase().includes('no válida');
+        }
+        // Nota
+        if (nota !== '-') {
+          parsedDay.note = nota;
+        }
+        // Comidas
+        if (comidas !== '-') {
+          const tokens = comidas.split(' ');
+          const mealsObj = parsedDay.meals || {};
+          tokens.forEach(tok => {
+            if (tok === 'salida' || tok === 'sust.') return;
+            const slotNum = Number(tok[0]);
+            if ([1, 2, 3, 4].includes(slotNum)) {
+              mealsObj[slotNum] = { type: 'canonical', code: tok };
+            }
+          });
+          parsedDay.meals = mealsObj;
+        }
+        // Video
+        if (video !== '-') {
+          const foundVid = appState.videos.find(v => v.title.startsWith(video));
+          if (foundVid) parsedDay.usedFullVideoId = foundVid.id;
+        }
+
+        appState.days[fecha] = parsedDay;
+        appState.logs[fecha] = line;
+        importedCount++;
+      });
+
+      return { importedCount, errors };
+    }
+
+    // =========================================================================
+    // 8. UTILIDADES DE INTERFAZ Y COMPONENTES
+    // =========================================================================
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.remove('hidden');
+      clearTimeout(t._to);
+      t._to = setTimeout(() => t.classList.add('hidden'), 3200);
+    }
+
+    function copyTextToClipboard(text, okMsg = 'Copiado al portapapeles') {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast(okMsg);
+      } catch (e) {
+        showToast('No se pudo copiar automáticamente.');
+      }
+      document.body.removeChild(ta);
+    }
+
+    function openModal(title, bodyHTML, footerHTML = '') {
+      document.getElementById('modal-title').textContent = title;
+      document.getElementById('modal-body').innerHTML = bodyHTML;
+      document.getElementById('modal-footer').innerHTML = footerHTML || `<button onclick="closeModal()" class="px-3 py-1.5 bg-slate-800 text-white rounded text-xs font-medium">Entendido</button>`;
+      const b = document.getElementById('modal-backdrop');
+      b.classList.remove('hidden');
+      b.classList.add('flex');
+    }
+
+    window.closeModal = function () {
+      const b = document.getElementById('modal-backdrop');
+      b.classList.add('hidden');
+      b.classList.remove('flex');
+    };
+
+    window.openSafetyModal = function () {
+      openModal(
+        'Seguridad y señales para frenar de inmediato',
+        `<div class="space-y-3 text-xs leading-relaxed">
+          <div class="p-3 bg-red-50 border border-red-200 rounded text-red-900">
+            <p class="font-semibold mb-1">Frenar la sesión y consultar de inmediato ante:</p>
+            <ul class="list-disc pl-4 space-y-1">
+              <li>Dolor o presión en el pecho.</li>
+              <li>Falta de aire desproporcionada al esfuerzo.</li>
+              <li>Palpitaciones irregulares o fuertes.</li>
+              <li>Desmayo o mareo intenso al esfuerzo.</li>
+              <li>Signos de golpe de calor: confusión, torpeza, irritabilidad o desmayo (enfriar con agua/hielo y pedir asistencia médica urgente).</li>
+            </ul>
+          </div>
+          <div class="p-3 bg-amber-50 border border-amber-200 rounded text-amber-900">
+            <p class="font-semibold mb-1">Señales de calor para cortar el entrenamiento:</p>
+            <p>Mareo, náuseas, dolor de cabeza, calambres, piel fría y erizada con calor, fatiga desproporcionada.</p>
+          </div>
+        </div>`
+      );
+    };
+
+    window.setTab = function (tabId) {
+      activeTab = tabId;
+      renderAll();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+
+    window.changeSelectedDate = function (newIso) {
+      if (!newIso) return;
+      appState.selectedDate = newIso;
+      saveState();
+      renderAll();
+    };
+
+    window.shiftSelectedDate = function (deltaDays) {
+      const d = parseISO(appState.selectedDate);
+      d.setDate(d.getDate() + deltaDays);
+      appState.selectedDate = formatISO(d);
+      saveState();
+      renderAll();
+    };
+
+    function updateDayField(iso, field, value) {
+      if (!appState.days[iso]) appState.days[iso] = {};
+      appState.days[iso][field] = value;
+      saveState();
+    }
+
+    // =========================================================================
+    // 9. RENDERIZADO DE PESTAÑAS
+    // =========================================================================
+
+    function renderNavigation() {
+      const desk = document.getElementById('desktop-nav');
+      const mob = document.getElementById('mobile-nav');
+
+      desk.innerHTML = TABS.map(t => `
+        <button onclick="setTab('${t.id}')"
+          class="px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
+            activeTab === t.id ? 'border-emerald-400 text-white' : 'border-transparent text-slate-300 hover:text-white'
+          }">
+          ${t.label}
+        </button>
+      `).join('');
+
+      mob.innerHTML = TABS.map(t => `
+        <button onclick="setTab('${t.id}')"
+          class="py-1.5 px-1 rounded flex flex-col items-center justify-center font-medium transition-colors ${
+            activeTab === t.id ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
+          }">
+          <span>${t.label}</span>
+        </button>
+      `).join('');
+    }
+
+    function renderBanners() {
+      const container = document.getElementById('global-banners');
+      const banners = [];
+
+      if (!localStorageAvailable) {
+        banners.push(`<div class="p-2.5 rounded bg-red-50 border border-red-200 text-red-900 text-xs">
+          Atención: el almacenamiento local del navegador está bloqueado o lleno. Exportá tus datos en JSON desde Registro para no perder cambios.
+        </div>`);
+      } else {
+        banners.push(`<div class="p-2 rounded bg-slate-100 border border-slate-200 text-slate-700 text-[11px] flex flex-wrap items-center justify-between gap-2">
+          <span>Datos guardados localmente en este dispositivo (funciona sin conexión).</span>
+          <button onclick="exportAllAsJSON()" class="underline font-medium text-slate-900 hover:text-emerald-700">Descargar respaldo JSON</button>
+        </div>`);
+      }
+
+      const safetyAlerts = checkAutomaticSafetyAlerts();
+      safetyAlerts.forEach(a => {
+        banners.push(`<div class="p-2.5 rounded bg-red-50 border border-red-200 text-red-900 text-xs">${a}</div>`);
+      });
+
+      container.innerHTML = banners.join('');
+    }
+
+    function renderAll() {
+      const iso = appState.selectedDate;
+      const ctx = getPlanContext(iso);
+      document.getElementById('header-sub').textContent = `${ctx.code} · ${ctx.dayName} ${iso} · ${ctx.phaseName}`;
+
+      renderNavigation();
+      renderBanners();
+
+      const main = document.getElementById('app-content');
+      switch (activeTab) {
+        case 'hoy': main.innerHTML = renderHoyTab(iso); break;
+        case 'comidas': main.innerHTML = renderComidasTab(iso); break;
+        case 'entreno': main.innerHTML = renderEntrenoTab(iso); break;
+        case 'mediciones': main.innerHTML = renderMedicionesTab(iso); break;
+        case 'prueba': main.innerHTML = renderPruebaTab(iso); break;
+        case 'registro': main.innerHTML = renderRegistroTab(iso); break;
+        case 'revision': main.innerHTML = renderRevisionTab(iso); break;
+        case 'ajustes': main.innerHTML = renderAjustesTab(iso); break;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // PANTALLA 1: HOY
+    // -------------------------------------------------------------------------
+    function renderHoyTab(iso) {
+      const ctx = getPlanContext(iso);
+      const dayData = appState.days[iso] || {};
+      const session = getSessionInfo(iso);
+      const stepsTarget = getStepsTarget(iso);
+      const stepsCurrent = Number(dayData.steps || 0);
+      const stepsPct = Math.min(100, Math.round((stepsCurrent / stepsTarget) * 100));
+      const mealEval = evaluateDayMeals(iso);
+
+      // Primer uso: pedir promedio de pasos de los últimos 7 días
+      let firstUseHTML = '';
+      if (appState.baseSteps === null) {
+        firstUseHTML = `
+          <div class="p-4 rounded-lg bg-slate-900 text-white space-y-2">
+            <h2 class="text-sm font-semibold">Configuración inicial de pasos</h2>
+            <p class="text-xs text-slate-300">Ingresá el promedio de pasos diarios de los últimos 7 días según tu reloj Samsung para calcular la progresión semanal hacia 10.000.</p>
+            <div class="flex gap-2">
+              <input type="number" id="init-base-steps" placeholder="Ej: 6500" class="px-3 py-1.5 rounded text-slate-900 text-sm w-40" />
+              <button onclick="saveBaseStepsFromInput()" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium rounded">Guardar base</button>
+            </div>
+          </div>`;
+      }
+
+      // Avisos contextuales del día
+      const notices = [];
+      if (ctx.isWeighDay) notices.push('Hoy toca pesaje en ayunas (al levantarse, después de orinar, antes de agua o café, sin ropa).');
+      if (ctx.isFatDay) notices.push('Hoy lunes toca medición de grasa en el reloj (2 lecturas seguidas tras cumplir el checklist).');
+      if (ctx.isTestDay) notices.push('Hoy es día de Prueba de rendimiento (a la mañana, en ayunas, tras 10 min de calentamiento).');
+      if (ctx.isReviewDay) notices.push(`Hoy corresponde revisión de fin de ciclo: ${ctx.reviewLabel}.`);
+      if (ctx.isWeek4Friday) notices.push('Viernes de semana 4: hoy sin alcohol (mañana hay prueba de rendimiento).');
+      if (iso === '2027-02-22') notices.push('Medición del 22 de febrero: se registra pero no se interpreta por regreso de viaje.');
+      if (stepsCurrent > 0 && (stepsTarget - stepsCurrent) > 2000 && ctx.planDay <= 5) {
+        notices.push(`Si ya son las 18 h y faltan más de 2.000 pasos (faltan ${formatNumberES(stepsTarget - stepsCurrent)}), sumá una caminata de 15-20 min después de las 20:30 o un tramo extra al volver.`);
+      }
+
+      // Modo trekking (11 al 18 de febrero)
+      if (ctx.specialMode === 'trekking') {
+        return `
+          ${renderDateSelectorBar(iso, ctx)}
+          <div class="p-4 bg-white rounded-lg border border-slate-200 space-y-4">
+            <div class="flex items-center justify-between">
+              <div>
+                <span class="text-xs font-medium uppercase tracking-wider text-emerald-700">Modo Trekking · Torres del Paine</span>
+                <h2 class="text-lg font-bold text-slate-900">${session.type}</h2>
+              </div>
+              <span class="mono text-xs px-2.5 py-1 bg-slate-100 rounded font-medium">${ctx.code}</span>
+            </div>
+            <p class="text-xs text-slate-600">Sin déficit ni ventana horaria. Comé todo lo provisto por la empresa y sumá frutos secos, frutas desecadas o sobres de whey (meta 130-160 g proteína). Hidratate según sed y color de orina.</p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-medium text-slate-700 mb-1">Pasos del día</label>
+                <input type="number" value="${dayData.steps || ''}" onchange="handleHoyField('${iso}', 'steps', this.value)" placeholder="Ej: 24500" class="w-full border rounded px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-slate-700 mb-1">Sueño (horas) / Cansancio (1-10)</label>
+                <div class="flex gap-2">
+                  <input type="number" step="0.1" value="${dayData.sleep || ''}" onchange="handleHoyField('${iso}', 'sleep', this.value)" placeholder="Horas (7,5)" class="w-1/2 border rounded px-3 py-2 text-sm" />
+                  <input type="number" min="1" max="10" value="${dayData.fatigue || ''}" onchange="handleHoyField('${iso}', 'fatigue', this.value)" placeholder="Cansancio" class="w-1/2 border rounded px-3 py-2 text-sm" />
+                </div>
+              </div>
+            </div>
+            <div class="flex flex-wrap gap-4 pt-1">
+              <label class="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                <input type="checkbox" ${dayData.creatine ? 'checked' : ''} onchange="handleHoyField('${iso}', 'creatine', this.checked)" class="rounded" />
+                Creatina 5 g tomada
+              </label>
+              <label class="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                <input type="checkbox" ${dayData.water ? 'checked' : ''} onchange="handleHoyField('${iso}', 'water', this.checked)" class="rounded" />
+                Hidratación y sales cumplidas
+              </label>
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-700 mb-1">Nota del día</label>
+              <input type="text" value="${dayData.note || ''}" onchange="handleHoyField('${iso}', 'note', this.value)" placeholder="Etapa recorrida, clima, molestias..." class="w-full border rounded px-3 py-2 text-sm" />
+            </div>
+            ${renderCloseDayBox(iso)}
+          </div>
+        `;
+      }
+
+      // Pantalla Hoy estándar
+      const defaults = getDefaultSlotSuggestions(iso);
+
+      return `
+        ${firstUseHTML}
+        ${renderDateSelectorBar(iso, ctx)}
+
+        <!-- Resumen de Fase -->
+        <div class="p-4 bg-white rounded-lg border border-slate-200 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span class="mono text-xs font-semibold px-2 py-0.5 bg-slate-900 text-white rounded">${ctx.code}</span>
+              <span class="text-sm font-semibold text-slate-900 ml-2">${ctx.phaseName}</span>
+            </div>
+            ${ctx.isReviewDay ? `<button onclick="setTab('revision')" class="text-xs px-2.5 py-1 bg-indigo-600 text-white rounded font-medium">Ir a Revisión</button>` : ''}
+          </div>
+          <p class="text-xs text-slate-600">${ctx.phaseNotes}</p>
+          ${notices.length ? `
+            <div class="pt-2 border-t border-slate-100 space-y-1">
+              ${notices.map(n => `<p class="text-xs text-slate-800 bg-slate-50 px-2.5 py-1.5 rounded border-l-2 border-slate-700">${n}</p>`).join('')}
+            </div>
+          ` : ''}
+        </div>
+
+        <!-- Grid principal: Sesión y Pasos -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <!-- Sesión del día -->
+          <div class="p-4 bg-white rounded-lg border border-slate-200 flex flex-col justify-between space-y-3">
+            <div>
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-medium text-slate-500 uppercase">Entrenamiento</span>
+                <span class="text-xs text-slate-500">19:00 a 20:00 h</span>
+              </div>
+              <h3 class="text-base font-bold text-slate-900 mt-1">${session.type}</h3>
+              <p class="text-xs text-slate-600 mt-1">${session.desc}</p>
+            </div>
+            <div class="flex flex-wrap gap-2 pt-2">
+              <button onclick="setTab('${session.mode === 'test' ? 'prueba' : 'entreno'}')" class="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded">
+                ${session.mode === 'test' ? 'Abrir Prueba' : 'Abrir Sesión'}
+              </button>
+              ${ctx.planDay === 6 && !ctx.isTestDay ? `
+                <button onclick="toggleMoveWalkSunday('${iso}')" class="px-3 py-1.5 border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-medium rounded">
+                  ${dayData.movedWalkToSunday ? 'Restaurar caminata al sábado' : 'Mover la caminata al domingo'}
+                </button>
+              ` : ''}
+            </div>
+          </div>
+
+          <!-- Meta de pasos -->
+          <div class="p-4 bg-white rounded-lg border border-slate-200 space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-medium text-slate-500 uppercase">Pasos diarios (Reloj)</span>
+              <span class="text-xs font-semibold text-slate-700">Meta: ${formatNumberES(stepsTarget)}</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <input type="number" value="${dayData.steps || ''}" onchange="handleHoyField('${iso}', 'steps', this.value)"
+                placeholder="Cargar pasos" class="border border-slate-300 rounded px-3 py-1.5 text-sm w-36" />
+              <span class="text-xs text-slate-500">${stepsCurrent ? `${stepsPct} % de la meta` : 'Sin cargar'}</span>
+            </div>
+            <div class="w-full bg-slate-100 h-2 rounded overflow-hidden">
+              <div class="h-full ${stepsCurrent >= stepsTarget ? 'bg-emerald-600' : 'bg-slate-700'}" style="width: ${stepsPct}%"></div>
+            </div>
+            <details class="text-xs text-slate-600">
+              <summary class="cursor-pointer font-medium text-slate-700">Estrategias de traje sin transpirar y pausas activas</summary>
+              <div class="mt-2 p-2.5 bg-slate-50 rounded space-y-1.5 text-[11px]">
+                <p><strong>En oficina:</strong> 10-15 min caminata tras comida de 13 h; escaleras en vez de ascensor; llamadas de pie/caminando; levantarse cada 45-60 min; estacionar a 10 cuadras; leer de pie.</p>
+                <p><strong>Pausas activas (1-2 min):</strong> elevaciones de talones, sentarse y pararse sin manos, retracción de escápulas, estiramiento de flexores de cadera.</p>
+              </div>
+            </details>
+          </div>
+        </div>
+
+        <!-- Estado de Comidas -->
+        <div class="p-4 bg-white rounded-lg border border-slate-200 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-bold text-slate-900">Alimentación del día</h3>
+              <p class="text-xs text-slate-500">Ayuno hasta las 13:00 h (solo agua, café negro, mate amargo o té sin azúcar).</p>
+            </div>
+            <button onclick="setTab('comidas')" class="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded">
+              Gestionar comidas
+            </button>
+          </div>
+
+          ${mealEval.targets.slots.length > 0 ? `
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              ${mealEval.slotDetails.map(s => {
+                const isDefault = !s.entry;
+                const defCode = defaults[s.num];
+                const defOpt = (CANONICAL_OPTIONS[s.num] || []).find(o => o.code === defCode);
+                return `
+                  <div class="p-2.5 rounded border ${s.entry ? (s.kcalOk && s.protOk ? 'border-emerald-200 bg-emerald-50/40' : 'border-amber-300 bg-amber-50/40') : 'border-slate-200 bg-slate-50'}">
+                    <div class="flex justify-between items-center text-[11px] font-semibold text-slate-700">
+                      <span>Franja ${s.num}</span>
+                      <span>${s.entry ? `${s.kcal} kcal · ${s.prot} g` : 'Sugerida'}</span>
+                    </div>
+                    <p class="text-xs font-medium text-slate-900 mt-1">
+                      ${s.entry ? `${s.code} ${s.name}` : `${defCode} ${defOpt ? defOpt.name : ''}`}
+                    </p>
+                    <p class="text-[11px] text-slate-500 mt-0.5">Tope ${s.effectiveMaxKcal} kcal · Piso ${s.effectiveMinProt} g</p>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+            ${ctx.isFriday ? `<p class="text-xs text-slate-600 bg-slate-50 p-2 rounded">Cena de viernes: salida libre (se registra como "salida"). Empezá por ~40 g de proteína.</p>` : ''}
+            <div class="flex flex-wrap items-center justify-between text-xs pt-1 border-t border-slate-100">
+              <span>Cargado explícito: <strong>${mealEval.totalKcal} kcal</strong> / ${mealEval.targets.dayMaxKcal} kcal · <strong>${mealEval.totalProt} g</strong> / ${mealEval.targets.dayMinProt} g prot.</span>
+              <span class="text-slate-500">Si no cargás, al cerrar el día se toman las sugeridas.</span>
+            </div>
+          ` : `
+            <p class="text-xs text-slate-700 bg-slate-50 p-3 rounded">${mealEval.targets.label}</p>
+          `}
+
+          ${mealEval.violations.length > 0 ? `
+            <div class="p-2.5 bg-red-50 border border-red-200 rounded text-xs text-red-800 space-y-1">
+              ${mealEval.violations.map(v => `<p>• ${v}</p>`).join('')}
+            </div>
+          ` : ''}
+        </div>
+
+        <!-- Carga rápida diaria: Sueño, Cansancio, Creatina, Agua, Alcohol y Nota -->
+        <div class="p-4 bg-white rounded-lg border border-slate-200 space-y-3">
+          <h3 class="text-sm font-bold text-slate-900">Control diario y hábitos</h3>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div>
+              <label class="block text-xs font-medium text-slate-700 mb-1">Sueño anoche (h)</label>
+              <input type="number" step="0.1" min="0" max="16" value="${dayData.sleep ?? ''}"
+                onchange="handleHoyField('${iso}', 'sleep', this.value)" placeholder="Ej: 7.2"
+                class="w-full border border-slate-300 rounded px-2.5 py-1.5 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-700 mb-1">Cansancio (1 a 10)</label>
+              <input type="number" min="1" max="10" value="${dayData.fatigue ?? ''}"
+                onchange="handleHoyField('${iso}', 'fatigue', this.value)" placeholder="1-10"
+                class="w-full border border-slate-300 rounded px-2.5 py-1.5 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-700 mb-1">Alcohol hoy (medidas)</label>
+              <input type="number" min="0" max="10" value="${dayData.alcoholDrinks ?? 0}"
+                onchange="handleHoyField('${iso}', 'alcoholDrinks', this.value)"
+                class="w-full border border-slate-300 rounded px-2.5 py-1.5 text-sm" />
+              <span class="text-[10px] text-slate-500">Semana: ${mealEval.alcoholInfo.weekDrinks}/4 medidas</span>
+            </div>
+            <div class="flex flex-col justify-center gap-2 pt-3">
+              <label class="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                <input type="checkbox" ${dayData.creatine ? 'checked' : ''} onchange="handleHoyField('${iso}', 'creatine', this.checked)" class="rounded" />
+                Creatina 5 g
+              </label>
+              <label class="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                <input type="checkbox" ${dayData.water ? 'checked' : ''} onchange="handleHoyField('${iso}', 'water', this.checked)" class="rounded" />
+                Agua (≥ 8 vasos)
+              </label>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">NOTA (salidas, desvíos, alcohol, calor, molestias)</label>
+            <input type="text" value="${dayData.note || ''}" onchange="handleHoyField('${iso}', 'note', this.value)"
+              placeholder="Ej: asado, 2 medidas / sin novedades" class="w-full border border-slate-300 rounded px-3 py-1.5 text-sm" />
+          </div>
+        </div>
+
+        ${renderCloseDayBox(iso)}
+      `;
+    }
+
+    function renderDateSelectorBar(iso, ctx) {
+      return `
+        <div class="flex flex-wrap items-center justify-between gap-2 bg-white p-3 rounded-lg border border-slate-200">
+          <div class="flex items-center gap-1.5">
+            <button onclick="shiftSelectedDate(-1)" class="px-2.5 py-1.5 border rounded text-xs font-medium hover:bg-slate-50">Anterior</button>
+            <input type="date" value="${iso}" onchange="changeSelectedDate(this.value)" class="border rounded px-2.5 py-1 text-xs font-medium" />
+            <button onclick="shiftSelectedDate(1)" class="px-2.5 py-1.5 border rounded text-xs font-medium hover:bg-slate-50">Siguiente</button>
+          </div>
+          <div class="text-xs text-slate-600">
+            <span class="font-semibold text-slate-900">${ctx.dayName}</span> · Estación: ${SEASONAL_PRODUCE[parseISO(iso).getMonth() + 1]?.mes || ''}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderCloseDayBox(iso) {
+      const existingLine = appState.logs[iso];
+      return `
+        <div class="p-4 bg-slate-900 text-white rounded-lg space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-semibold">Cierre diario y línea de registro</h3>
+              <p class="text-xs text-slate-300">Genera la línea exacta para pegar en tu documento externo REGISTRO.</p>
+            </div>
+            <button onclick="closeCurrentDay('${iso}')" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded">
+              Cerrar el día
+            </button>
+          </div>
+          ${existingLine ? `
+            <div class="p-3 bg-slate-800 rounded border border-slate-700 space-y-2">
+              <p class="mono text-xs break-all text-emerald-300">${existingLine}</p>
+              <button onclick="copySavedLogLine('${iso}')" class="px-3 py-1 bg-slate-700 hover:bg-slate-600 text-white text-xs rounded font-medium">
+                Copiar línea
+              </button>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    window.saveBaseStepsFromInput = function () {
+      const val = Number(document.getElementById('init-base-steps').value);
+      if (!val || val < 500) {
+        showToast('Ingresá un promedio válido de pasos.');
+        return;
+      }
+      appState.baseSteps = val;
+      saveState();
+      renderAll();
+      showToast('Base de pasos guardada.');
+    };
+
+    window.handleHoyField = function (iso, field, val) {
+      updateDayField(iso, field, val);
+      renderAll();
+    };
+
+    window.toggleMoveWalkSunday = function (iso) {
+      const cur = Boolean(appState.days[iso]?.movedWalkToSunday);
+      updateDayField(iso, 'movedWalkToSunday', !cur);
+      renderAll();
+    };
+
+    window.closeCurrentDay = function (iso) {
+      const line = generateLogLine(iso);
+      appState.logs[iso] = line;
+      saveState();
+      renderAll();
+      showToast('Día cerrado y línea generada.');
+    };
+
+    window.copySavedLogLine = function (iso) {
+      const line = appState.logs[iso];
+      if (line) copyTextToClipboard(line, 'Línea de registro copiada.');
+    };
+
+    // -------------------------------------------------------------------------
+    // PANTALLA 2: COMIDAS
+    // -------------------------------------------------------------------------
+    let activeCalcSlot = 1;
+    let calcIngredients = []; // [{ id, qty }]
+    let calcMode = 'slot'; // 'slot' | 'estocomi'
+
+    function renderComidasTab(iso) {
+      const ctx = getPlanContext(iso);
+      const evalData = evaluateDayMeals(iso);
+      const monthNum = parseISO(iso).getMonth() + 1;
+      const season = SEASONAL_PRODUCE[monthNum];
+      const defaults = getDefaultSlotSuggestions(iso);
+
+      return `
+        ${renderDateSelectorBar(iso, ctx)}
+
+        <!-- Totales y estado de reglas -->
+        <div class="p-4 bg-white rounded-lg border border-slate-200 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-base font-bold text-slate-900">Control nutricional del día</h2>
+              <p class="text-xs text-slate-600">${evalData.targets.label}</p>
+            </div>
+            ${season ? `<span class="text-[11px] bg-slate-100 text-slate-700 px-2.5 py-1 rounded">Estación (${season.mes}): ${season.frutas}</span>` : ''}
+          </div>
+
+          ${evalData.targets.dayMaxKcal ? `
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <div class="p-3 rounded bg-slate-50 border">
+                <div class="flex justify-between text-xs font-medium">
+                  <span>Calorías registradas</span>
+                  <span class="${evalData.totalKcal > evalData.targets.dayMaxKcal ? 'text-red-600 font-bold' : 'text-slate-900'}">
+                    ${evalData.totalKcal} / ${evalData.targets.dayMaxKcal} kcal
+                  </span>
+                </div>
+                <div class="w-full bg-slate-200 h-2 rounded mt-1.5 overflow-hidden">
+                  <div class="h-full ${evalData.totalKcal > evalData.targets.dayMaxKcal ? 'bg-red-600' : 'bg-slate-800'}"
+                    style="width: ${Math.min(100, Math.round((evalData.totalKcal / evalData.targets.dayMaxKcal) * 100))}%"></div>
+                </div>
+              </div>
+              <div class="p-3 rounded bg-slate-50 border">
+                <div class="flex justify-between text-xs font-medium">
+                  <span>Proteína registrada</span>
+                  <span class="${evalData.totalProt >= evalData.targets.dayMinProt ? 'text-emerald-700 font-bold' : 'text-slate-900'}">
+                    ${evalData.totalProt} / ${evalData.targets.dayMinProt} g (piso)
+                  </span>
+                </div>
+                <div class="w-full bg-slate-200 h-2 rounded mt-1.5 overflow-hidden">
+                  <div class="h-full ${evalData.totalProt >= evalData.targets.dayMinProt ? 'bg-emerald-600' : 'bg-amber-500'}"
+                    style="width: ${Math.min(100, Math.round((evalData.totalProt / evalData.targets.dayMinProt) * 100))}%"></div>
+                </div>
+              </div>
+            </div>
+          ` : ''}
+
+          ${evalData.violations.length > 0 ? `
+            <div class="p-3 bg-red-50 border border-red-200 rounded text-xs text-red-900 space-y-1">
+              <p class="font-semibold">Advertencias de reglas (Apartado 6.3 / 6.6):</p>
+              ${evalData.violations.map(v => `<p>• ${v}</p>`).join('')}
+            </div>
+          ` : ''}
+        </div>
+
+        <!-- Selector por franjas -->
+        ${evalData.targets.slots.length > 0 ? `
+          <div class="space-y-3">
+            ${evalData.slotDetails.map(slot => {
+              const options = CANONICAL_OPTIONS[slot.num] || [];
+              const selectedCode = slot.entry?.type === 'canonical' ? slot.entry.code : (slot.entry?.type === 'custom' ? 'CUSTOM' : '');
+              const defCode = defaults[slot.num];
+
+              return `
+                <div class="p-4 bg-white rounded-lg border border-slate-200 space-y-3">
+                  <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
+                    <div>
+                      <h3 class="text-sm font-bold text-slate-900">${slot.title}</h3>
+                      <p class="text-xs text-slate-500">
+                        Tope: <strong>${slot.effectiveMaxKcal} kcal</strong> ${slot.effectiveMaxKcal !== slot.maxKcal ? `(ajustado desde ${slot.maxKcal})` : ''} ·
+                        Piso: <strong>${slot.effectiveMinProt} g prot</strong> ${slot.effectiveMinProt !== slot.minProt ? `(ajustado desde ${slot.minProt})` : ''}
+                      </p>
+                    </div>
+                    <div class="text-right text-xs">
+                      ${slot.entry ? `
+                        <span class="px-2 py-1 rounded font-semibold ${slot.kcalOk && slot.protOk ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">
+                          ${slot.kcal} kcal · ${slot.prot} g prot
+                        </span>
+                      ` : `<span class="text-slate-400">Sugerido: ${defCode}</span>`}
+                    </div>
+                  </div>
+
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+                    ${options.map(opt => {
+                      const calc = calcItemsNutrition(opt.items);
+                      const isSelected = selectedCode === opt.code;
+                      return `
+                        <button onclick="selectCanonicalMeal('${iso}', ${slot.num}, '${opt.code}')"
+                          class="text-left p-2.5 rounded border transition-colors ${isSelected ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-200 hover:bg-slate-50'}">
+                          <div class="flex justify-between items-center text-xs font-semibold">
+                            <span>${opt.code} · ${opt.name} ${opt.code === defCode && !isSelected ? '(Sugerida)' : ''}</span>
+                            <span class="${isSelected ? 'text-emerald-300' : 'text-slate-600'}">${calc.kcal} kcal · ${calc.prot} g</span>
+                          </div>
+                          <p class="text-[11px] mt-1 ${isSelected ? 'text-slate-300' : 'text-slate-600'}">${opt.desc}</p>
+                          ${opt.doubleNote ? `<p class="text-[10px] mt-1 ${isSelected ? 'text-amber-300' : 'text-amber-700'}">${opt.doubleNote}</p>` : ''}
+                        </button>
+                      `;
+                    }).join('')}
+                  </div>
+
+                  <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <button onclick="openSlotCalculator(${slot.num}, 'slot')" class="text-xs px-2.5 py-1.5 border border-slate-300 rounded hover:bg-slate-50 font-medium">
+                      Sustituir franja ${slot.num} (calculadora)
+                    </button>
+                    ${slot.entry ? `
+                      <button onclick="clearSlotMeal('${iso}', ${slot.num})" class="text-xs text-slate-500 hover:text-red-600">
+                        Limpiar selección
+                      </button>
+                    ` : ''}
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : `
+          <div class="p-4 bg-white rounded-lg border border-slate-200 space-y-3">
+            <h3 class="text-sm font-bold text-slate-900">Registro libre de comidas del día</h3>
+            <p class="text-xs text-slate-600">En días libres, de mantenimiento (2.500 kcal) o descarga (2.400 kcal) podés usar la calculadora inferior para sumar lo comido y controlar la proteína.</p>
+            <button onclick="openSlotCalculator(2, 'free')" class="px-3 py-1.5 bg-slate-900 text-white text-xs font-medium rounded">
+              Cargar alimentos del día
+            </button>
+          </div>
+        `}
+
+        <!-- Calculadora de sustitución y "Esto comí" -->
+        ${renderMealCalculatorPanel(iso)}
+      `;
+    }
+
+    function renderMealCalculatorPanel(iso) {
+      const calcTotals = calcItemsNutrition(calcIngredients);
+      const targets = getSlotTargets(iso);
+      const slotObj = targets.slots.find(s => s.num === activeCalcSlot) || { maxKcal: 850, minProt: 65 };
+
+      // Filtrar ingredientes disponibles para la franja o mostrar todos en modo libre / esto comí
+      const availableFoodIds = Object.keys(DEFAULT_FOOD_REF).filter(id => {
+        if (calcMode === 'free' || calcMode === 'estocomi') return true;
+        return DEFAULT_FOOD_REF[id].franjas.includes(activeCalcSlot);
+      });
+
+      // Qué queda en el día si estamos en "esto comí"
+      const dayEval = evaluateDayMeals(iso);
+      const remKcal = targets.dayMaxKcal ? (targets.dayMaxKcal - calcTotals.kcal) : null;
+      const remProt = targets.dayMinProt ? (targets.dayMinProt - calcTotals.prot) : null;
+
+      return `
+        <div id="meal-calculator-box" class="p-4 bg-white rounded-lg border-2 border-slate-300 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
+            <div>
+              <h3 class="text-sm font-bold text-slate-900">Calculadora de sustitución y carga "Esto comí"</h3>
+              <p class="text-xs text-slate-500">Usa los valores exactos de referencia del apartado 7.</p>
+            </div>
+            <div class="flex gap-1.5">
+              <button onclick="setCalcMode('slot')" class="px-2.5 py-1 text-xs rounded font-medium ${calcMode === 'slot' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}">
+                Sustituir franja
+              </button>
+              <button onclick="setCalcMode('estocomi')" class="px-2.5 py-1 text-xs rounded font-medium ${calcMode === 'estocomi' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}">
+                Esto comí (ver saldo)
+              </button>
+            </div>
+          </div>
+
+          ${calcMode === 'slot' ? `
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+              <span class="font-medium">Franja destino:</span>
+              ${[1, 2, 3, 4].map(n => `
+                <button onclick="setCalcSlot(${n})" class="px-2.5 py-1 rounded border ${activeCalcSlot === n ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-700'}">
+                  Franja ${n}
+                </button>
+              `).join('')}
+            </div>
+          ` : ''}
+
+          <!-- Selector de ingrediente -->
+          <div class="flex flex-wrap items-end gap-2">
+            <div class="flex-1 min-w-[200px]">
+              <label class="block text-xs font-medium text-slate-700 mb-1">Ingrediente</label>
+              <select id="calc-food-select" onchange="updateCalcUnitHint()" class="w-full border rounded px-2.5 py-1.5 text-xs bg-white">
+                ${availableFoodIds.map(id => {
+                  const item = getFoodItem(id);
+                  return `<option value="${id}">${item.name} (${item.kcal} kcal, ${item.prot}g prot / ${item.unit})</option>`;
+                }).join('')}
+              </select>
+            </div>
+            <div class="w-28">
+              <label id="calc-qty-label" class="block text-xs font-medium text-slate-700 mb-1">Gramos / Cant.</label>
+              <input type="number" step="any" id="calc-food-qty" value="100" class="w-full border rounded px-2.5 py-1.5 text-xs" />
+            </div>
+            <button onclick="addIngredientToCalc()" class="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded">
+              Agregar
+            </button>
+          </div>
+
+          <!-- Lista agregada -->
+          ${calcIngredients.length > 0 ? `
+            <div class="divide-y border rounded bg-slate-50">
+              ${calcIngredients.map((entry, idx) => {
+                const ref = getFoodItem(entry.id);
+                const sub = calcItemsNutrition([entry]);
+                return `
+                  <div class="px-3 py-2 flex items-center justify-between text-xs">
+                    <div>
+                      <span class="font-medium text-slate-900">${ref.name}</span>
+                      <span class="text-slate-500 ml-1">× ${entry.qty} ${ref.unit === '100g' ? 'g' : 'u'}</span>
+                    </div>
+                    <div class="flex items-center gap-3">
+                      <span class="font-medium">${sub.kcal} kcal · ${sub.prot} g</span>
+                      <button onclick="removeCalcIngredient(${idx})" class="text-red-600 hover:underline">Quitar</button>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          ` : `<p class="text-xs text-slate-400 italic">No hay ingredientes agregados todavía.</p>`}
+
+          <!-- Totales en vivo -->
+          <div class="p-3 bg-slate-100 rounded space-y-2 text-xs">
+            <div class="flex justify-between font-bold text-slate-900">
+              <span>Suma actual:</span>
+              <span>${calcTotals.kcal} kcal · ${calcTotals.prot} g proteína</span>
+            </div>
+
+            ${calcMode === 'slot' ? `
+              <div class="text-slate-600">
+                Meta Franja ${activeCalcSlot}: tope <strong>${slotObj.maxKcal} kcal</strong>, piso <strong>${slotObj.minProt} g proteína</strong>.
+                ${calcTotals.prot < slotObj.minProt ? `<span class="text-amber-700 font-medium block mt-1">Faltan ${slotObj.minProt - calcTotals.prot} g de proteína (se trasladarán al piso de la franja siguiente o podés sumar proteína).</span>` : ''}
+                ${calcTotals.kcal > slotObj.maxKcal ? `<span class="text-red-700 font-medium block mt-1">Excede por ${calcTotals.kcal - slotObj.maxKcal} kcal (se descontarán del tope de la franja siguiente).</span>` : ''}
+              </div>
+              <div class="flex gap-2 pt-1">
+                <button onclick="applyCalcToSlot('${iso}')" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-medium rounded">
+                  Guardar como "${activeCalcSlot} sust."
+                </button>
+                <button onclick="clearCalc()" class="px-3 py-1.5 border bg-white text-slate-700 rounded">Limpiar</button>
+              </div>
+            ` : `
+              <div class="space-y-1 text-slate-700">
+                ${remKcal !== null ? `<p>Saldo disponible del día: <strong>${remKcal} kcal</strong> y <strong>${Math.max(0, remProt)} g de proteína</strong>.</p>` : ''}
+                ${remKcal !== null && remKcal > 0 ? `<p class="text-[11px] text-slate-600">${suggestCanonicalForRemaining(remKcal, Math.max(0, remProt))}</p>` : ''}
+              </div>
+              <div class="flex gap-2 pt-1">
+                <button onclick="saveFreeItemsToDay('${iso}')" class="px-3 py-1.5 bg-slate-800 text-white font-medium rounded">Guardar registro libre</button>
+                <button onclick="clearCalc()" class="px-3 py-1.5 border bg-white text-slate-700 rounded">Limpiar</button>
+              </div>
+            `}
+          </div>
+        </div>
+      `;
+    }
+
+    function suggestCanonicalForRemaining(remKcal, remProt) {
+      const matches = [];
+      [1, 2, 3, 4].forEach(s => {
+        (CANONICAL_OPTIONS[s] || []).forEach(opt => {
+          const c = calcItemsNutrition(opt.items);
+          if (c.kcal <= remKcal + 40 && c.prot >= remProt - 5) {
+            matches.push(`${opt.code} (${c.kcal} kcal, ${c.prot}g)`);
+          }
+        });
+      });
+      return matches.length ? `Opciones canónicas que cubren el saldo: ${matches.slice(0, 4).join(', ')}.` : 'Combiná opciones livianas o proteína magra según las franjas restantes.';
+    }
+
+    window.selectCanonicalMeal = function (iso, slotNum, code) {
+      if (!appState.days[iso]) appState.days[iso] = {};
+      if (!appState.days[iso].meals) appState.days[iso].meals = {};
+      appState.days[iso].meals[slotNum] = { type: 'canonical', code };
+      saveState();
+      renderAll();
+    };
+
+    window.clearSlotMeal = function (iso, slotNum) {
+      if (appState.days[iso]?.meals) {
+        delete appState.days[iso].meals[slotNum];
+        saveState();
+        renderAll();
+      }
+    };
+
+    window.openSlotCalculator = function (slotNum, mode) {
+      activeCalcSlot = slotNum;
+      calcMode = mode === 'free' ? 'estocomi' : 'slot';
+      renderAll();
+      document.getElementById('meal-calculator-box')?.scrollIntoView({ behavior: 'smooth' });
+    };
+
+    window.setCalcMode = function (mode) {
+      calcMode = mode;
+      renderAll();
+    };
+
+    window.setCalcSlot = function (n) {
+      activeCalcSlot = n;
+      renderAll();
+    };
+
+    window.updateCalcUnitHint = function () {
+      const sel = document.getElementById('calc-food-select');
+      const qtyInp = document.getElementById('calc-food-qty');
+      if (!sel || !qtyInp) return;
+      const item = getFoodItem(sel.value);
+      qtyInp.value = item && item.unit === '100g' ? 100 : 1;
+    };
+
+    window.addIngredientToCalc = function () {
+      const sel = document.getElementById('calc-food-select');
+      const qtyInp = document.getElementById('calc-food-qty');
+      const id = sel.value;
+      const qty = Number(qtyInp.value);
+      if (!id || !qty || qty <= 0) return;
+      calcIngredients.push({ id, qty });
+      renderAll();
+    };
+
+    window.removeCalcIngredient = function (idx) {
+      calcIngredients.splice(idx, 1);
+      renderAll();
+    };
+
+    window.clearCalc = function () {
+      calcIngredients = [];
+      renderAll();
+    };
+
+    window.applyCalcToSlot = function (iso) {
+      if (calcIngredients.length === 0) {
+        showToast('Agregá al menos un ingrediente.');
+        return;
+      }
+      if (!appState.days[iso]) appState.days[iso] = {};
+      if (!appState.days[iso].meals) appState.days[iso].meals = {};
+      appState.days[iso].meals[activeCalcSlot] = {
+        type: 'custom',
+        items: JSON.parse(JSON.stringify(calcIngredients))
+      };
+      saveState();
+      renderAll();
+      showToast(`Franja ${activeCalcSlot} guardada como "${activeCalcSlot} sust.".`);
+    };
+
+    window.saveFreeItemsToDay = function (iso) {
+      if (!appState.days[iso]) appState.days[iso] = {};
+      appState.days[iso].freeItems = JSON.parse(JSON.stringify(calcIngredients));
+      saveState();
+      renderAll();
+      showToast('Registro libre guardado.');
+    };
+
+    // -------------------------------------------------------------------------
+    // PANTALLA 3: ENTRENAMIENTO
+    // -------------------------------------------------------------------------
+    function renderEntrenoTab(iso) {
+      const ctx = getPlanContext(iso);
+      const dayData = appState.days[iso] || {};
+      const session = getSessionInfo(iso);
+      const vol = getVolumeSpec(ctx, dayData);
+
+      // Videos activos filtrados
+      const warmupVideos = appState.videos.filter(v => v.active && v.cat === 'Calentamiento');
+
+      // Temporizador visual si está corriendo
+      const timerBar = `
+        <div class="p-3 bg-slate-900 text-white rounded-lg flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-3">
+            <span class="text-xs text-slate-300">${timerLabel || 'Temporizador de descanso'}</span>
+            <span id="timer-display" class="mono text-lg font-bold text-emerald-400">${formatSeconds(timerSecondsLeft)}</span>
+          </div>
+          <div class="flex gap-1.5">
+            <button onclick="startRestTimer(60, 'Descanso 60 s')" class="px-2.5 py-1 bg-slate-700 hover:bg-slate-600 rounded text-xs">60 s</button>
+            <button onclick="startRestTimer(75, 'Descanso 75 s')" class="px-2.5 py-1 bg-slate-700 hover:bg-slate-600 rounded text-xs">75 s</button>
+            <button onclick="startRestTimer(90, 'Descanso 90 s')" class="px-2.5 py-1 bg-slate-700 hover:bg-slate-600 rounded text-xs">90 s</button>
+            <button onclick="startRestTimer(180, 'Descanso 3 min')" class="px-2.5 py-1 bg-slate-700 hover:bg-slate-600 rounded text-xs">3 min</button>
+            <button onclick="stopRestTimer()" class="px-2.5 py-1 bg-red-900/70 hover:bg-red-800 rounded text-xs">Detener</button>
+          </div>
+        </div>
+      `;
+
+      // Chequear temperatura al aire libre (Apartado 8.7)
+      const tempVal = Number(dayData.outdoorTemp || 0);
+      let heatAdvice = '';
+      if (tempVal > 32) {
+        heatAdvice = 'Más de 32 °C: entrená adentro en el lugar más fresco. Si tocaba HIIT, reemplazalo por circuito de fuerza sin saltos.';
+      } else if (tempVal >= 28) {
+        heatAdvice = 'Entre 28 y 32 °C: fuerza afuera a la sombra con pausas más largas; HIIT sin impacto adentro.';
+      }
+
+      const heatPanel = `
+        <div class="p-4 bg-white rounded-lg border border-slate-200 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-xs font-bold uppercase text-slate-700">Control de calor e hidratación (Villa María)</h3>
+            <div class="flex items-center gap-2">
+              <label class="text-xs text-slate-600">Temp / ST (°C):</label>
+              <input type="number" value="${dayData.outdoorTemp || ''}" onchange="handleHoyField('${iso}', 'outdoorTemp', this.value)"
+                placeholder="Ej: 31" class="w-20 border rounded px-2 py-1 text-xs" />
+            </div>
+          </div>
+          ${heatAdvice ? `<p class="text-xs p-2 rounded bg-amber-50 border border-amber-200 text-amber-900 font-medium">${heatAdvice}</p>` : ''}
+          <p class="text-[11px] text-slate-600">Hidratación: 500 ml en la hora previa, sorbos durante y bebida con sodio o comida salada después.</p>
+        </div>
+      `;
+
+      // Si no es sesión de fuerza (HIIT, Caminata, Recuperación)
+      if (session.mode !== 'strength') {
+        const hasMedicalClearance = Boolean(appState.medicalChecklist.ecg);
+        let suggestedVideos = [];
+        if (session.mode === 'hiit') {
+          suggestedVideos = appState.videos.filter(v => v.active && v.cat === 'HIIT y cardio' && (hasMedicalClearance ? true : (v.level === 1 && v.type === 'sin saltos')));
+        } else if (session.mode === 'video_mobility') {
+          suggestedVideos = appState.videos.filter(v => v.active && v.cat === 'Movilidad y yoga');
+        } else if (session.mode === 'walk') {
+          suggestedVideos = appState.videos.filter(v => v.active && v.cat === 'Trekking');
+        }
+
+        return `
+          ${renderDateSelectorBar(iso, ctx)}
+          ${timerBar}
+          ${heatPanel}
+          <div class="p-4 bg-white rounded-lg border border-slate-200 space-y-3">
+            <h2 class="text-base font-bold text-slate-900">${session.type}</h2>
+            <p class="text-xs text-slate-600">${session.desc}</p>
+            ${session.mode === 'hiit' && !hasMedicalClearance ? `
+              <p class="text-xs p-2 rounded bg-amber-50 border border-amber-200 text-amber-900">
+                Apto médico aún sin marcar en Ajustes: solo se muestran videos de HIIT sin impacto de nivel 1.
+              </p>
+            ` : ''}
+
+            ${suggestedVideos.length > 0 ? `
+              <div class="space-y-2 pt-2">
+                <h3 class="text-xs font-semibold uppercase text-slate-500">Videos recomendados de la biblioteca</h3>
+                ${suggestedVideos.map(v => renderVideoCard(v, iso, dayData.usedFullVideoId === v.id)).join('')}
+              </div>
+            ` : ''}
+
+            <div class="pt-2 border-t grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-medium text-slate-700 mb-1">Cansancio post-sesión (1-10)</label>
+                <input type="number" min="1" max="10" value="${dayData.fatigue ?? ''}" onchange="handleHoyField('${iso}', 'fatigue', this.value)" class="w-full border rounded px-2.5 py-1.5 text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-slate-700 mb-1">Notas de la sesión</label>
+                <input type="text" value="${dayData.note || ''}" onchange="handleHoyField('${iso}', 'note', this.value)" class="w-full border rounded px-2.5 py-1.5 text-sm" />
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      // Sesión de Fuerza (A, B, C o D)
+      const routine = WORKOUT_ROUTINES[session.routineKey];
+      const useFullVideo = Boolean(dayData.useFullVideoMode);
+      const fullVideoCat = (session.routineKey === 'Fuerza A' || session.routineKey === 'Fuerza C') ? 'Fuerza inferior' : 'Fuerza superior';
+      const altVideos = appState.videos.filter(v => v.active && (v.cat === fullVideoCat || v.cat === 'Cuerpo completo'));
+
+      return `
+        ${renderDateSelectorBar(iso, ctx)}
+        ${timerBar}
+        ${heatPanel}
+
+        <div class="p-4 bg-white rounded-lg border border-slate-200 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-base font-bold text-slate-900">${session.type} — ${routine.focus}</h2>
+              <p class="text-xs text-slate-600">
+                Volumen hoy: <strong>${vol.series} series</strong> · Esfuerzo: <strong>${vol.rir}</strong> · Descanso: <strong>60-90 s</strong>
+                ${vol.superset ? ' · <strong>En biseries</strong>' : ''}
+              </p>
+            </div>
+            <div class="flex gap-1.5">
+              <button onclick="setStrengthMode('${iso}', false)" class="px-2.5 py-1.5 rounded text-xs font-medium ${!useFullVideo ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}">
+                Bloque escrito
+              </button>
+              <button onclick="setStrengthMode('${iso}', true)" class="px-2.5 py-1.5 rounded text-xs font-medium ${useFullVideo ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}">
+                Video completo
+              </button>
+            </div>
+          </div>
+
+          ${vol.fatigueWarning ? `<p class="text-xs p-2 rounded bg-amber-50 border border-amber-200 text-amber-900">${vol.fatigueWarning}</p>` : ''}
+          ${vol.note ? `<p class="text-xs text-slate-500">${vol.note}</p>` : ''}
+
+          <!-- Calentamiento -->
+          <details class="border rounded p-2.5 bg-slate-50 text-xs">
+            <summary class="font-semibold text-slate-800 cursor-pointer">1. Calentamiento (10 min + equilibrio monopodal 30 s/pierna + tibial anterior)</summary>
+            <div class="mt-2 space-y-1.5">
+              ${warmupVideos.map(v => `
+                <div class="flex items-center justify-between bg-white p-2 rounded border">
+                  <span>${v.title} (${v.channel}, ${v.duration})</span>
+                  <a href="${v.url}" target="_blank" rel="noopener" class="text-indigo-600 font-medium hover:underline">Abrir</a>
+                </div>
+              `).join('')}
+            </div>
+          </details>
+
+          ${useFullVideo ? `
+            <!-- Alternativa de video completo (Apartado 8.5) -->
+            <div class="space-y-3 pt-2">
+              <p class="text-xs text-slate-600">Elegí un video de la biblioteca. Los videos de más de 40 minutos se usan sin el calentamiento aparte.</p>
+              <div class="space-y-2">
+                ${altVideos.map(v => renderVideoCard(v, iso, dayData.usedFullVideoId === v.id)).join('')}
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-slate-700 mb-1">Repeticiones / intervalos logrados (para el registro)</label>
+                <input type="text" value="${dayData.videoRepsNote || ''}" onchange="handleHoyField('${iso}', 'videoRepsNote', this.value)"
+                  placeholder="Ej: variante difícil completa" class="w-full border rounded px-3 py-1.5 text-sm" />
+              </div>
+            </div>
+          ` : `
+            <!-- Bloque de fuerza escrito (Apartado 8.2, 8.3, 8.4) -->
+            <div class="space-y-3 pt-2">
+              ${routine.exercises.map(ex => renderExerciseCard(iso, ctx, ex, vol)).join('')}
+            </div>
+          `}
+
+          <!-- Vuelta a la calma y Cansancio -->
+          <div class="pt-3 border-t grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-medium text-slate-700 mb-1">Cansancio de la sesión (1 a 10)</label>
+              <input type="number" min="1" max="10" value="${dayData.fatigue ?? ''}" onchange="handleHoyField('${iso}', 'fatigue', this.value)"
+                placeholder="1-10" class="w-full border rounded px-3 py-1.5 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-700 mb-1">Observaciones (banda usada, dolor, etc.)</label>
+              <input type="text" value="${dayData.note || ''}" onchange="handleHoyField('${iso}', 'note', this.value)"
+                placeholder="Ej: cambio a banda media" class="w-full border rounded px-3 py-1.5 text-sm" />
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderExerciseCard(iso, ctx, ex, vol) {
+      const dayData = appState.days[iso] || {};
+      const selectedLadderIdx = appState.exerciseLadders[ex.id] !== undefined ? appState.exerciseLadders[ex.id] : 0;
+      const isEasyBW = appState.easyBWOverrides[ex.id] !== undefined ? appState.easyBWOverrides[ex.id] : Boolean(ex.easyBW);
+      const minRange = isEasyBW ? 10 : 8;
+      const maxRange = isEasyBW ? 20 : 15;
+
+      // Buscar última sesión de este mismo ejercicio para doble progresión (Apartado 8.4)
+      const prog = getExerciseProgression(iso, ex, minRange, maxRange);
+
+      // Asegurar array de series en día actual
+      const currentSets = dayData.workoutSets?.[ex.id] || Array.from({ length: vol.series }, () => ({ reps: '', l: '', r: '' }));
+
+      return `
+        <div class="p-3.5 rounded-lg border border-slate-200 bg-slate-50/70 space-y-2.5">
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <div class="flex items-center gap-2">
+                <h4 class="text-sm font-bold text-slate-900">${ex.name}</h4>
+                ${vol.superset && ex.pairWith ? `<span class="text-[10px] px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 font-medium">Biserie con ${getExerciseNameById(ex.pairWith)}</span>` : ''}
+              </div>
+              <p class="text-xs text-slate-600 mt-0.5">
+                Rango: <strong>${minRange}-${maxRange} reps</strong> · Objetivo hoy: <strong class="text-emerald-700">${prog.targetText}</strong>
+              </p>
+              ${prog.suggestion ? `<p class="text-[11px] text-indigo-700 font-medium mt-0.5">${prog.suggestion}</p>` : ''}
+              ${ex.backpackFromC2 && ctx.cycle >= 2 ? `<p class="text-[11px] text-amber-800 font-medium mt-0.5">Ciclo 2+: realizar con mochila cargada (7-8 kg).</p>` : ''}
+            </div>
+
+            <div class="w-full sm:w-auto">
+              <label class="block text-[10px] text-slate-500">Escalón / Variante:</label>
+              <select onchange="setExerciseLadder('${ex.id}', this.value)" class="border rounded px-2 py-1 text-xs bg-white w-full">
+                ${ex.ladder.map((stepName, idx) => `<option value="${idx}" ${selectedLadderIdx === idx ? 'selected' : ''}>${idx + 1}. ${stepName}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+
+          ${ex.requiresTableCheck ? `
+            <label class="flex items-center gap-2 text-xs text-amber-900 bg-amber-50 p-2 rounded border border-amber-200">
+              <input type="checkbox" ${dayData.tableFirmChecked ? 'checked' : ''} onchange="handleHoyField('${iso}', 'tableFirmChecked', this.checked)" />
+              Confirmo que la mesa es firme y no se mueve (si se mueve, reemplazar por remo con banda).
+            </label>
+          ` : ''}
+
+          <!-- Carga de series -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2 pt-1">
+            ${Array.from({ length: vol.series }).map((_, sIdx) => {
+              const sObj = currentSets[sIdx] || { reps: '', l: '', r: '' };
+              return `
+                <div class="bg-white p-2 rounded border border-slate-200">
+                  <div class="flex justify-between items-center text-[11px] text-slate-500 mb-1">
+                    <span>Serie ${sIdx + 1}</span>
+                    <button onclick="startRestTimer(75, 'Descanso ${ex.abbr}')" class="text-indigo-600 hover:underline">Timer 75s</button>
+                  </div>
+                  ${ex.unilateral ? `
+                    <div class="flex gap-1.5">
+                      <input type="number" placeholder="Izq" value="${sObj.l || ''}"
+                        onchange="updateSetRep('${iso}', '${ex.id}', ${sIdx}, 'l', this.value, ${vol.series})"
+                        class="w-1/2 border rounded px-2 py-1 text-xs text-center" />
+                      <input type="number" placeholder="Der" value="${sObj.r || ''}"
+                        onchange="updateSetRep('${iso}', '${ex.id}', ${sIdx}, 'r', this.value, ${vol.series})"
+                        class="w-1/2 border rounded px-2 py-1 text-xs text-center" />
+                    </div>
+                  ` : `
+                    <input type="number" placeholder="Reps" value="${sObj.reps || ''}"
+                      onchange="updateSetRep('${iso}', '${ex.id}', ${sIdx}, 'reps', this.value, ${vol.series})"
+                      class="w-full border rounded px-2 py-1 text-xs text-center" />
+                  `}
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function getExerciseNameById(id) {
+      for (const k of Object.keys(WORKOUT_ROUTINES)) {
+        const found = WORKOUT_ROUTINES[k].exercises.find(e => e.id === id);
+        if (found) return found.name;
+      }
+      return id;
+    }
+
+    function getExerciseProgression(currentIso, ex, minRange, maxRange) {
+      // Buscar sesiones previas con datos de este ejercicio
+      const pastDates = Object.keys(appState.days)
+        .filter(d => d < currentIso && appState.days[d]?.workoutSets?.[ex.id])
+        .sort();
+
+      if (pastDates.length === 0) {
+        return {
+          targetText: `${minRange} reps limpias (elegí el escalón que te permita al menos 8 reps)`,
+          suggestion: ''
+        };
+      }
+
+      const lastIso = pastDates[pastDates.length - 1];
+      const lastSets = appState.days[lastIso].workoutSets[ex.id];
+      const lastFatigue = Number(appState.days[lastIso].fatigue || 5);
+
+      const vals = lastSets.map(s => {
+        if (ex.unilateral) return Math.min(Number(s.l || 0), Number(s.r || 0));
+        return Number(s.reps || 0);
+      }).filter(v => v > 0);
+
+      if (vals.length === 0) return { targetText: `${minRange}-${maxRange} reps`, suggestion: '' };
+
+      const allAtTop = vals.every(v => v >= maxRange);
+      if (allAtTop && lastFatigue <= 7) {
+        return {
+          targetText: `${minRange} reps en el siguiente escalón`,
+          suggestion: `En ${lastIso} completaste todas las series en el tope (${maxRange}) con cansancio ≤ 7: subí un escalón de variante y volvé a ${minRange} reps.`
+        };
+      }
+
+      // Revisar si en 2 sesiones seguidas no mejoró
+      let stalled = false;
+      if (pastDates.length >= 2) {
+        const prevIso = pastDates[pastDates.length - 2];
+        const prevSets = appState.days[prevIso].workoutSets[ex.id] || [];
+        const prevAvg = prevSets.reduce((acc, s) => acc + (ex.unilateral ? Number(s.l || 0) : Number(s.reps || 0)), 0) / (prevSets.length || 1);
+        const lastAvg = vals.reduce((a, b) => a + b, 0) / vals.length;
+        if (lastAvg <= prevAvg) stalled = true;
+      }
+
+      const nextReps = stalled ? vals[0] : Math.min(maxRange, vals[0] + 1);
+      return {
+        targetText: `${nextReps} reps (última: ${vals.join('/')})`,
+        suggestion: stalled ? 'Dos sesiones sin mejora: mantené el objetivo actual.' : ''
+      };
+    }
+
+    function renderVideoCard(v, iso, isSelected) {
+      return `
+        <div class="p-2.5 rounded border ${isSelected ? 'border-slate-900 bg-slate-50' : 'border-slate-200 bg-white'} flex flex-wrap items-center justify-between gap-2">
+          <div class="flex-1 min-w-[200px]">
+            <p class="text-xs font-semibold text-slate-900">${v.title}</p>
+            <p class="text-[11px] text-slate-500">${v.channel} · ${v.duration} · Nivel ${v.level} (${v.type})</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <a href="${v.url}" target="_blank" rel="noopener" class="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded text-xs font-medium">Ver</a>
+            <button onclick="selectFullVideoForDay('${iso}', '${v.id}')" class="px-2.5 py-1 border rounded text-xs font-medium ${isSelected ? 'bg-slate-900 text-white' : 'hover:bg-slate-50'}">
+              ${isSelected ? 'Elegido' : 'Usar hoy'}
+            </button>
+            <button onclick="toggleVideoActive('${v.id}')" class="px-2 py-1 text-[11px] text-slate-400 hover:text-red-600" title="Reportar como inadecuado">
+              Desactivar
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    window.setStrengthMode = function (iso, useVideo) {
+      updateDayField(iso, 'useFullVideoMode', useVideo);
+      if (!useVideo) updateDayField(iso, 'usedFullVideoId', null);
+      renderAll();
+    };
+
+    window.selectFullVideoForDay = function (iso, videoId) {
+      const cur = appState.days[iso]?.usedFullVideoId;
+      updateDayField(iso, 'usedFullVideoId', cur === videoId ? null : videoId);
+      renderAll();
+    };
+
+    window.toggleVideoActive = function (videoId) {
+      const v = appState.videos.find(item => item.id === videoId);
+      if (v) {
+        v.active = !v.active;
+        saveState();
+        renderAll();
+        showToast(v.active ? 'Video activado.' : 'Video desactivado.');
+      }
+    };
+
+    window.setExerciseLadder = function (exId, idx) {
+      appState.exerciseLadders[exId] = Number(idx);
+      saveState();
+      renderAll();
+    };
+
+    window.updateSetRep = function (iso, exId, setIdx, subKey, val, totalSeries) {
+      if (!appState.days[iso]) appState.days[iso] = {};
+      if (!appState.days[iso].workoutSets) appState.days[iso].workoutSets = {};
+      if (!appState.days[iso].workoutSets[exId]) {
+        appState.days[iso].workoutSets[exId] = Array.from({ length: totalSeries }, () => ({ reps: '', l: '', r: '' }));
+      }
+      while (appState.days[iso].workoutSets[exId].length < totalSeries) {
+        appState.days[iso].workoutSets[exId].push({ reps: '', l: '', r: '' });
+      }
+      appState.days[iso].workoutSets[exId][setIdx][subKey] = val;
+      saveState();
+    };
+
+    // Temporizador
+    function formatSeconds(sec) {
+      const m = Math.floor(sec / 60);
+      const s = sec % 60;
+      return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+
+    window.startRestTimer = function (seconds, label) {
+      clearInterval(timerInterval);
+      timerSecondsLeft = seconds;
+      timerLabel = label;
+      const disp = document.getElementById('timer-display');
+      if (disp) disp.textContent = formatSeconds(timerSecondsLeft);
+      timerInterval = setInterval(() => {
+        timerSecondsLeft--;
+        const d = document.getElementById('timer-display');
+        if (d) d.textContent = formatSeconds(Math.max(0, timerSecondsLeft));
+        if (timerSecondsLeft <= 0) {
+          clearInterval(timerInterval);
+          beepSound(660, 0.25);
+          showToast('Tiempo de descanso cumplido.');
+        }
+      }, 1000);
+    };
+
+    window.stopRestTimer = function () {
+      clearInterval(timerInterval);
+      timerSecondsLeft = 0;
+      const disp = document.getElementById('timer-display');
+      if (disp) disp.textContent = '00:00';
+    };
+
+    function beepSound(freq = 520, duration = 0.12) {
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.frequency.value = freq;
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + duration);
+        osc.stop(audioCtx.currentTime + duration);
+      } catch (e) { /* audio bloqueado hasta interacción */ }
+    }
+
+    // -------------------------------------------------------------------------
+    // PANTALLA 4: MEDICIONES
+    // -------------------------------------------------------------------------
+    function renderMedicionesTab(iso) {
+      const ctx = getPlanContext(iso);
+      const dayData = appState.days[iso] || {};
+      const stats = getMeasurementStats();
+      const chk = dayData.fatChecklist || { noAlcohol24h: false, weightEntered: false, dryFingers: false, armsApart: false };
+
+      // Interpretación según Apartado 10
+      let interpretationText = 'Cargá pesajes semanales y mediciones de lunes para evaluar tendencia móvil de 4 semanas.';
+      if (stats.weeklyWeights.length >= 2) {
+        const lastW = stats.weeklyWeights[stats.weeklyWeights.length - 1];
+        const prevW = stats.weeklyWeights[stats.weeklyWeights.length - 2];
+        const diffW = lastW.avg - prevW.avg;
+        if (Math.abs(diffW) < 0.5) {
+          interpretationText = `Variación semanal de peso de ${formatNumberES(diffW, 2)} kg (< 0,5 kg): dentro del rango de ruido diario/semanal.`;
+        } else if (diffW > 0 && ctx.cycle <= 1 && iso >= '2026-12-01' && iso <= '2026-12-31') {
+          interpretationText = `Suba de ${formatNumberES(diffW, 2)} kg en diciembre: la creatina aumenta el agua intracelular; si el rendimiento sube, corresponde a retención hídrica muscular.`;
+        } else {
+          interpretationText = `Promedio semanal actual: ${formatNumberES(lastW.avg, 1)} kg (móvil 4 sem: ${formatNumberES(lastW.ma4, 1)} kg).`;
+        }
+      }
+
+      return `
+        ${renderDateSelectorBar(iso, ctx)}
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <!-- Pesaje (Lunes, Miércoles, Viernes) -->
+          <div class="p-4 bg-white rounded-lg border border-slate-200 space-y-3">
+            <div class="flex items-center justify-between">
+              <h2 class="text-sm font-bold text-slate-900">Pesaje en ayunas</h2>
+              <span class="text-xs px-2 py-0.5 rounded ${ctx.isWeighDay ? 'bg-emerald-100 text-emerald-800 font-medium' : 'bg-slate-100 text-slate-600'}">
+                ${ctx.isWeighDay ? 'Toca hoy (Lun/Mié/Vie)' : 'Fuera de día fijo'}
+              </span>
+            </div>
+            <p class="text-xs text-slate-600">Al levantarse, después de orinar, antes de agua o café, sin ropa y en la misma balanza.</p>
+            <div class="flex items-center gap-2">
+              <input type="number" step="0.1" value="${dayData.weight ?? ''}" onchange="handleWeightInput('${iso}', this.value)"
+                placeholder="Ej: 81.2" class="border rounded px-3 py-1.5 text-sm w-32" />
+              <span class="text-xs text-slate-500">kg</span>
+            </div>
+            <label class="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+              <input type="checkbox" ${!appState.hasScale || dayData.noScale ? 'checked' : ''} onchange="toggleNoScale('${iso}', this.checked)" />
+              Sin balanza disponible (se marca "sin balanza" y no entra en promedios)
+            </label>
+          </div>
+
+          <!-- Grasa del reloj (Solo Lunes) -->
+          <div class="p-4 bg-white rounded-lg border border-slate-200 space-y-3">
+            <div class="flex items-center justify-between">
+              <h2 class="text-sm font-bold text-slate-900">Grasa corporal (Reloj Samsung)</h2>
+              <span class="text-xs px-2 py-0.5 rounded ${ctx.isFatDay ? 'bg-emerald-100 text-emerald-800 font-medium' : 'bg-slate-100 text-slate-600'}">
+                ${ctx.isFatDay ? 'Toca hoy (Lunes)' : 'Solo los lunes'}
+              </span>
+            </div>
+            <p class="text-[11px] text-slate-500">Se usa solo como tendencia móvil de 4 semanas. No se registra el músculo del reloj.</p>
+
+            <!-- Checklist obligatorio -->
+            <div class="space-y-1.5 bg-slate-50 p-2.5 rounded border text-xs">
+              <p class="font-semibold text-slate-700">Protocolo obligatorio de los lunes:</p>
+              <label class="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" ${chk.noAlcohol24h ? 'checked' : ''} onchange="updateFatChecklist('${iso}', 'noAlcohol24h', this.checked)" />
+                24 h sin alcohol ni entrenamiento intenso
+              </label>
+              <label class="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" ${chk.weightEntered ? 'checked' : ''} onchange="updateFatChecklist('${iso}', 'weightEntered', this.checked)" />
+                Peso del lunes cargado en el reloj antes de medir
+              </label>
+              <label class="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" ${chk.dryFingers ? 'checked' : ''} onchange="updateFatChecklist('${iso}', 'dryFingers', this.checked)" />
+                Dedos limpios y secos
+              </label>
+              <label class="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" ${chk.armsApart ? 'checked' : ''} onchange="updateFatChecklist('${iso}', 'armsApart', this.checked)" />
+                Brazos separados del torso
+              </label>
+            </div>
+
+            <!-- Dos lecturas seguidas -->
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="block text-[11px] text-slate-600">Lectura 1 (%)</label>
+                <input type="number" step="0.1" value="${dayData.fat1 ?? ''}" onchange="updateFatReadings('${iso}', 1, this.value)" class="w-full border rounded px-2.5 py-1 text-sm" />
+              </div>
+              <div>
+                <label class="block text-[11px] text-slate-600">Lectura 2 (%)</label>
+                <input type="number" step="0.1" value="${dayData.fat2 ?? ''}" onchange="updateFatReadings('${iso}', 2, this.value)" class="w-full border rounded px-2.5 py-1 text-sm" />
+              </div>
+            </div>
+
+            ${dayData.fatAvg ? `
+              <div class="flex items-center justify-between text-xs pt-1">
+                <span>Promedio guardado: <strong>${formatNumberES(dayData.fatAvg, 1)} %</strong></span>
+                <span class="px-2 py-0.5 rounded font-medium ${dayData.fatValid ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}">
+                  ${dayData.fatValid ? 'Lectura válida' : 'No válida (checklist incompleto)'}
+                </span>
+              </div>
+            ` : ''}
+          </div>
+        </div>
+
+        <!-- Interpretación y gráficos -->
+        <div class="p-4 bg-white rounded-lg border border-slate-200 space-y-4">
+          <div>
+            <h3 class="text-sm font-bold text-slate-900">Tendencias (Promedios móviles de 4 semanas)</h3>
+            <p class="text-xs text-slate-700 mt-1 bg-slate-50 p-2.5 rounded border-l-2 border-slate-800">${interpretationText}</p>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            ${renderLineChartSVG('Peso semanal y móvil 4 semanas (kg)', stats.weeklyWeights.map(w => ({ label: w.monISO.slice(5), v1: w.avg, v2: w.ma4 })), 'Promedio sem.', 'Móvil 4 sem.')}
+            ${renderLineChartSVG('Grasa del reloj válida y móvil 4 semanas (%)', stats.validFats.map(f => ({ label: f.iso.slice(5), v1: f.val, v2: f.ma4 })), 'Lectura lunes', 'Móvil 4 sem.')}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderLineChartSVG(title, points, legend1, legend2) {
+      if (!points || points.length === 0) {
+        return `
+          <div class="p-3 border rounded bg-slate-50 text-xs text-slate-500 flex flex-col justify-center items-center h-44">
+            <p class="font-semibold text-slate-700 mb-1">${title}</p>
+            <p>Sin datos suficientes para graficar.</p>
+          </div>`;
+      }
+
+      const w = 360, h = 150, pad = 24;
+      const allVals = points.flatMap(p => [p.v1, p.v2]).filter(v => v !== undefined && !isNaN(v));
+      const minV = Math.min(...allVals) - 0.5;
+      const maxV = Math.max(...allVals) + 0.5;
+      const range = maxV - minV || 1;
+
+      const getX = i => pad + (points.length === 1 ? (w - 2 * pad) / 2 : (i / (points.length - 1)) * (w - 2 * pad));
+      const getY = val => h - pad - ((val - minV) / range) * (h - 2 * pad);
+
+      const path1 = points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${getX(i).toFixed(1)} ${getY(p.v1).toFixed(1)}`).join(' ');
+      const path2 = points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${getX(i).toFixed(1)} ${getY(p.v2).toFixed(1)}`).join(' ');
+
+      return `
+        <div class="p-3 border rounded bg-white space-y-1.5">
+          <div class="flex justify-between items-center text-xs">
+            <span class="font-semibold text-slate-800">${title}</span>
+            <span class="text-[10px] text-slate-500">Último: ${formatNumberES(points[points.length - 1].v1, 1)}</span>
+          </div>
+          <svg viewBox="0 0 ${w} ${h}" class="w-full h-36 overflow-visible">
+            <line x1="${pad}" y1="${h - pad}" x2="${w - pad}" y2="${h - pad}" stroke="#e2e8f0" />
+            <line x1="${pad}" y1="${pad}" x2="${pad}" y2="${h - pad}" stroke="#e2e8f0" />
+            <path d="${path1}" fill="none" stroke="#94a3b8" stroke-width="2" />
+            <path d="${path2}" fill="none" stroke="#0f172a" stroke-width="2.5" />
+            ${points.map((p, i) => `
+              <circle cx="${getX(i)}" cy="${getY(p.v2)}" r="3" fill="#0f172a" />
+              <text x="${getX(i)}" y="${h - 6}" font-size="9" text-anchor="middle" fill="#64748b">${p.label}</text>
+            `).join('')}
+          </svg>
+          <div class="flex gap-4 text-[10px] text-slate-600">
+            <span>— ${legend1} (gris)</span>
+            <span class="font-semibold text-slate-900">— ${legend2} (negro)</span>
+          </div>
+        </div>
+      `;
+    }
+
+    window.handleWeightInput = function (iso, val) {
+      updateDayField(iso, 'weight', val === '' ? null : Number(val));
+      renderAll();
+    };
+
+    window.toggleNoScale = function (iso, checked) {
+      appState.hasScale = !checked;
+      updateDayField(iso, 'noScale', checked);
+      saveState();
+      renderAll();
+    };
+
+    window.updateFatChecklist = function (iso, key, checked) {
+      if (!appState.days[iso]) appState.days[iso] = {};
+      if (!appState.days[iso].fatChecklist) {
+        appState.days[iso].fatChecklist = { noAlcohol24h: false, weightEntered: false, dryFingers: false, armsApart: false };
+      }
+      appState.days[iso].fatChecklist[key] = checked;
+      recalcFatValidity(iso);
+      saveState();
+      renderAll();
+    };
+
+    window.updateFatReadings = function (iso, num, val) {
+      if (!appState.days[iso]) appState.days[iso] = {};
+      appState.days[iso][`fat${num}`] = val === '' ? null : Number(val);
+      const f1 = appState.days[iso].fat1;
+      const f2 = appState.days[iso].fat2;
+      if (f1 && f2) {
+        appState.days[iso].fatAvg = Number(((Number(f1) + Number(f2)) / 2).toFixed(1));
+      } else if (f1 || f2) {
+        appState.days[iso].fatAvg = Number(f1 || f2);
+      } else {
+        appState.days[iso].fatAvg = null;
+      }
+      recalcFatValidity(iso);
+      saveState();
+      renderAll();
+    };
+
+    function recalcFatValidity(iso) {
+      const d = appState.days[iso];
+      if (!d) return;
+      const chk = d.fatChecklist || {};
+      const allChecked = Boolean(chk.noAlcohol24h && chk.weightEntered && chk.dryFingers && chk.armsApart);
+      const hasBothReadings = Boolean(d.fat1 && d.fat2);
+      d.fatValid = allChecked && hasBothReadings && appState.hasScale && !d.noScale;
+    }
+
+    // -------------------------------------------------------------------------
+    // PANTALLA 5: PRUEBA DE RENDIMIENTO
+    // -------------------------------------------------------------------------
+    function renderPruebaTab(iso) {
+      const ctx = getPlanContext(iso);
+      const curTest = appState.tests[iso] || {};
+      const prevTestDate = Object.keys(appState.tests).filter(d => d < iso).sort().pop();
+      const prevTest = prevTestDate ? appState.tests[prevTestDate] : null;
+
+      return `
+        ${renderDateSelectorBar(iso, ctx)}
+
+        <div class="p-4 bg-white rounded-lg border border-slate-200 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-base font-bold text-slate-900">Prueba de rendimiento (6 marcas)</h2>
+              <p class="text-xs text-slate-600">Sábado de semana 4 (salvo ciclo 3). A la mañana, en ayunas, tras 10 min de calentamiento y con 3 min entre pruebas. Noche anterior sin alcohol.</p>
+            </div>
+            <div class="flex gap-2">
+              <button onclick="startRestTimer(180, 'Descanso entre pruebas (3 min)')" class="px-3 py-1.5 bg-slate-900 text-white text-xs font-medium rounded">
+                Temporizador 3 min (<span id="timer-display">${formatSeconds(timerSecondsLeft)}</span>)
+              </button>
+              <button onclick="toggleMetronome()" class="px-3 py-1.5 border border-slate-300 text-xs font-medium rounded ${metroRunning ? 'bg-emerald-600 text-white border-emerald-600' : 'hover:bg-slate-50'}">
+                ${metroRunning ? 'Detener metrónomo (24/min)' : 'Metrónomo Prueba 6 (24/min)'}
+              </button>
+            </div>
+          </div>
+
+          ${prevTestDate ? `<p class="text-xs text-slate-500">Comparando contra prueba anterior del <strong>${prevTestDate}</strong>.</p>` : `<p class="text-xs text-slate-500">Sin prueba previa registrada para comparar.</p>`}
+
+          <div class="space-y-3 pt-2">
+            ${BENCHMARK_TESTS.map(t => {
+              const comp = compareBenchmarkItem(t, curTest, prevTest);
+              return `
+                <div class="p-3 rounded border bg-slate-50 space-y-2">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 class="text-xs font-bold text-slate-900">${t.name}</h3>
+                      <p class="text-[11px] text-slate-600">${t.desc}</p>
+                    </div>
+                    ${comp ? `<span class="text-xs px-2 py-0.5 rounded font-semibold ${comp.badgeClass}">${comp.label}</span>` : ''}
+                  </div>
+                  ${t.bilateral ? `
+                    <div class="flex items-center gap-3">
+                      <div class="flex items-center gap-1.5">
+                        <span class="text-xs text-slate-600">Izq:</span>
+                        <input type="number" value="${curTest[t.id + '_l'] ?? ''}" onchange="updateTestValue('${iso}', '${t.id}_l', this.value)" class="w-20 border rounded px-2 py-1 text-sm bg-white" />
+                      </div>
+                      <div class="flex items-center gap-1.5">
+                        <span class="text-xs text-slate-600">Der:</span>
+                        <input type="number" value="${curTest[t.id + '_r'] ?? ''}" onchange="updateTestValue('${iso}', '${t.id}_r', this.value)" class="w-20 border rounded px-2 py-1 text-sm bg-white" />
+                      </div>
+                      ${prevTest ? `<span class="text-[11px] text-slate-500">Anterior: ${prevTest[t.id + '_l'] || '-'}/${prevTest[t.id + '_r'] || '-'}</span>` : ''}
+                    </div>
+                  ` : `
+                    <div class="flex items-center gap-3">
+                      <input type="number" value="${curTest[t.id] ?? ''}" onchange="updateTestValue('${iso}', '${t.id}', this.value)"
+                        placeholder="${t.unit}" class="w-28 border rounded px-2.5 py-1 text-sm bg-white" />
+                      <span class="text-xs text-slate-500">${t.unit}</span>
+                      ${prevTest && prevTest[t.id] ? `<span class="text-[11px] text-slate-500">Anterior: ${prevTest[t.id]}</span>` : ''}
+                    </div>
+                  `}
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function compareBenchmarkItem(t, cur, prev) {
+      if (!cur || !prev) return null;
+      let curVal, prevVal;
+      if (t.bilateral) {
+        if (!cur[t.id + '_l'] || !cur[t.id + '_r'] || !prev[t.id + '_l'] || !prev[t.id + '_r']) return null;
+        curVal = (Number(cur[t.id + '_l']) + Number(cur[t.id + '_r'])) / 2;
+        prevVal = (Number(prev[t.id + '_l']) + Number(prev[t.id + '_r'])) / 2;
+      } else {
+        if (!cur[t.id] || !prev[t.id]) return null;
+        curVal = Number(cur[t.id]);
+        prevVal = Number(prev[t.id]);
+      }
+      if (curVal === prevVal) return { status: 'equal', label: 'Igual', badgeClass: 'bg-slate-200 text-slate-800' };
+      const improved = t.lowerIsBetter ? (curVal < prevVal) : (curVal > prevVal);
+      return improved
+        ? { status: 'up', label: 'Mejora', badgeClass: 'bg-emerald-100 text-emerald-800' }
+        : { status: 'down', label: 'Caída', badgeClass: 'bg-red-100 text-red-800' };
+    }
+
+    window.updateTestValue = function (iso, key, val) {
+      if (!appState.tests[iso]) appState.tests[iso] = {};
+      appState.tests[iso][key] = val === '' ? null : Number(val);
+      saveState();
+      renderAll();
+    };
+
+    window.toggleMetronome = function () {
+      if (metroRunning) {
+        clearInterval(metroInterval);
+        metroRunning = false;
+        renderAll();
+        return;
+      }
+      // 24 subidas por minuto = 1 subida cada 2.5 segundos (sonido de subida y bajada cada 1.25 s)
+      metroRunning = true;
+      let beat = 0;
+      beepSound(600, 0.1);
+      metroInterval = setInterval(() => {
+        beat++;
+        beepSound(beat % 2 === 0 ? 600 : 420, 0.08);
+      }, 1250);
+      renderAll();
+    };
+
+    // -------------------------------------------------------------------------
+    // PANTALLA 6: REGISTRO E IMPORTACIÓN / EXPORTACIÓN
+    // -------------------------------------------------------------------------
+    function renderRegistroTab(iso) {
+      const logDates = Object.keys(appState.logs).sort().reverse();
+      const allLinesText = Object.keys(appState.logs).sort().map(d => appState.logs[d]).join('\n');
+
+      return `
+        <div class="p-4 bg-white rounded-lg border border-slate-200 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-base font-bold text-slate-900">Registro diario y respaldos</h2>
+              <p class="text-xs text-slate-600">Formato fijo separado por " | " para copiar a tu documento externo REGISTRO.</p>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button onclick="exportAllAsText()" class="px-3 py-1.5 border border-slate-300 hover:bg-slate-50 rounded text-xs font-medium">
+                Copiar todo (texto)
+              </button>
+              <button onclick="exportAllAsJSON()" class="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded text-xs font-medium">
+                Exportar JSON
+              </button>
+            </div>
+          </div>
+
+          ${logDates.length > 0 ? `
+            <div class="overflow-x-auto border rounded">
+              <table class="w-full text-left border-collapse text-xs">
+                <thead class="bg-slate-100 text-slate-700 border-b">
+                  <tr>
+                    <th class="p-2">Fecha</th>
+                    <th class="p-2">Línea completa</th>
+                    <th class="p-2 text-right">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y">
+                  ${logDates.map(d => `
+                    <tr class="hover:bg-slate-50">
+                      <td class="p-2 font-medium whitespace-nowrap align-top">${d}</td>
+                      <td class="p-2 mono text-[11px] text-slate-800 break-all">${appState.logs[d]}</td>
+                      <td class="p-2 text-right whitespace-nowrap align-top space-x-2">
+                        <button onclick="copySavedLogLine('${d}')" class="text-indigo-600 font-medium hover:underline">Copiar</button>
+                        <button onclick="editDayFromLog('${d}')" class="text-slate-600 hover:underline">Editar</button>
+                      </td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          ` : `
+            <p class="text-xs text-slate-500 bg-slate-50 p-3 rounded">Aún no hay días cerrados. Cerrá un día desde la pestaña Hoy o importá tu historial abajo.</p>
+          `}
+        </div>
+
+        <!-- Importador de líneas de registro y JSON -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="p-4 bg-white rounded-lg border border-slate-200 space-y-2.5">
+            <h3 class="text-sm font-bold text-slate-900">Importar líneas de registro (Texto)</h3>
+            <p class="text-xs text-slate-600">Pegá una o varias líneas en el formato del apartado 9 para reconstruir los días.</p>
+            <textarea id="import-lines-textarea" rows="4" placeholder="2026-12-07 | C1 S1 D1 | Fuerza A | - | búlg 10/10 9/9 | 1C 2A 3B 4D | 7.850 | 7,2 | 5 | 81,2 | 22,4 | -"
+              class="w-full border rounded p-2 mono text-xs"></textarea>
+            <button onclick="handleImportTextLines()" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium rounded">
+              Importar líneas
+            </button>
+          </div>
+
+          <div class="p-4 bg-white rounded-lg border border-slate-200 space-y-2.5">
+            <h3 class="text-sm font-bold text-slate-900">Importar copia de seguridad (JSON)</h3>
+            <p class="text-xs text-slate-600">Restaura todos los datos, ajustes, mediciones y registros desde un respaldo JSON.</p>
+            <input type="file" id="import-json-file" accept=".json" onchange="handleImportJSONFile(event)" class="text-xs block w-full" />
+            <textarea id="import-json-textarea" rows="2" placeholder="O pegá el contenido JSON acá..." class="w-full border rounded p-2 mono text-xs"></textarea>
+            <button onclick="handleImportJSONText()" class="px-3 py-1.5 bg-slate-900 text-white text-xs font-medium rounded">
+              Restaurar JSON
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    window.editDayFromLog = function (iso) {
+      appState.selectedDate = iso;
+      activeTab = 'hoy';
+      saveState();
+      renderAll();
+    };
+
+    window.exportAllAsText = function () {
+      const lines = Object.keys(appState.logs).sort().map(d => appState.logs[d]).join('\n');
+      if (!lines) {
+        showToast('No hay líneas cerradas para copiar.');
+        return;
+      }
+      copyTextToClipboard(lines, 'Historial completo copiado al portapapeles.');
+    };
+
+    window.exportAllAsJSON = function () {
+      const dataStr = JSON.stringify(appState, null, 2);
+      const blob = new Blob([dataStr], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `recomposicion_andres_${getTodayISO()}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Archivo JSON descargado.');
+    };
+
+    window.handleImportTextLines = function () {
+      const raw = document.getElementById('import-lines-textarea').value;
+      const res = importLogLines(raw);
+      saveState();
+      renderAll();
+      if (res.errors.length > 0) {
+        openModal('Resultado de importación', `<p class="text-xs">Se importaron ${res.importedCount} líneas.</p><ul class="text-xs text-red-700 list-disc pl-4">${res.errors.map(e => `<li>${e}</li>`).join('')}</ul>`);
+      } else {
+        showToast(`Se importaron ${res.importedCount} líneas correctamente.`);
+      }
+    };
+
+    window.handleImportJSONFile = function (event) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = e => {
+        try {
+          const parsed = JSON.parse(e.target.result);
+          mergeLoadedState(parsed);
+          saveState();
+          renderAll();
+          showToast('Copia de seguridad JSON restaurada.');
+        } catch (err) {
+          showToast('El archivo JSON no es válido.');
+        }
+      };
+      reader.readAsText(file);
+    };
+
+    window.handleImportJSONText = function () {
+      const raw = document.getElementById('import-json-textarea').value;
+      if (!raw.trim()) return;
+      try {
+        const parsed = JSON.parse(raw);
+        mergeLoadedState(parsed);
+        saveState();
+        renderAll();
+        showToast('Copia de seguridad JSON restaurada.');
+      } catch (err) {
+        showToast('El texto JSON no es válido.');
+      }
+    };
+
+    // -------------------------------------------------------------------------
+    // PANTALLA 7: REVISIÓN DE FIN DE CICLO (APARTADO 12)
+    // -------------------------------------------------------------------------
+    function renderRevisionTab(iso) {
+      const ctx = getPlanContext(iso);
+      const stats = getMeasurementStats();
+
+      // Obtener las 2 últimas pruebas para cruzar diagnóstico
+      const testDates = Object.keys(appState.tests).sort();
+      const lastTestIso = testDates[testDates.length - 1];
+      const prevTestIso = testDates.length >= 2 ? testDates[testDates.length - 2] : null;
+
+      let strengthImprovedCount = 0;
+      let strengthDropCount = 0;
+      const testComparisons = [];
+
+      if (lastTestIso && prevTestIso) {
+        BENCHMARK_TESTS.forEach((t, idx) => {
+          const c = compareBenchmarkItem(t, appState.tests[lastTestIso], appState.tests[prevTestIso]);
+          if (c) {
+            testComparisons.push({ name: t.name, label: c.label, status: c.status });
+            if (idx < 5) { // pruebas 1 a 5 son de fuerza
+              if (c.status === 'up') strengthImprovedCount++;
+              if (c.status === 'down') strengthDropCount++;
+            }
+          }
+        });
+      }
+
+      // Tendencias de peso y grasa
+      const wWeeks = stats.weeklyWeights;
+      const fWeeks = stats.validFats;
+      let weightDelta = null;
+      let fatDelta = null;
+
+      if (wWeeks.length >= 2) {
+        weightDelta = wWeeks[wWeeks.length - 1].ma4 - wWeeks[0].avg;
+      }
+      if (fWeeks.length >= 2) {
+        fatDelta = fWeeks[fWeeks.length - 1].ma4 - fWeeks[0].val;
+      }
+
+      // Promedio de pasos y sueño de últimos 28 días
+      const recent28 = Object.keys(appState.days).filter(d => d <= iso).sort().slice(-28);
+      const stepsDays = recent28.filter(d => Number(appState.days[d]?.steps || 0) > 0);
+      const avgSteps = stepsDays.length ? Math.round(stepsDays.reduce((a, d) => a + Number(appState.days[d].steps), 0) / stepsDays.length) : null;
+      const stepsMetPct = stepsDays.length ? Math.round((stepsDays.filter(d => Number(appState.days[d].steps) >= getStepsTarget(d)).length / stepsDays.length) * 100) : null;
+
+      const sleepDays = recent28.filter(d => Number(appState.days[d]?.sleep || 0) > 0);
+      const avgSleep = sleepDays.length ? (sleepDays.reduce((a, d) => a + Number(appState.days[d].sleep), 0) / sleepDays.length).toFixed(1) : null;
+
+      // Regla de cruce y ajuste propuesto (Apartado 12.4 y 12.5)
+      let diagnosis = 'Faltan datos de dos pruebas o mediciones de 4 semanas para aplicar la regla de cruce completa.';
+      let proposal = 'Continuar registrando mediciones, pasos y pruebas.';
+      let canAdd150Kcal = false;
+
+      if (lastTestIso && prevTestIso) {
+        const weightStableOrSlowDown = weightDelta !== null && weightDelta <= 0.3 && weightDelta >= -2.5;
+        const fatDown = fatDelta !== null && fatDelta <= -0.5;
+
+        if ((fatDown && weightStableOrSlowDown && strengthImprovedCount >= 3) || (weightStableOrSlowDown && !fatDown && strengthImprovedCount >= 4)) {
+          diagnosis = 'Recomposición confirmada: mejora de fuerza en ≥ 3-4 pruebas con peso estable o en descenso lento.';
+          proposal = 'Sin cambios en calorías ni proteína. Pasar al volumen/variantes del ciclo siguiente.';
+        } else if (fatDelta !== null && fatDelta > 0 && weightStableOrSlowDown && strengthImprovedCount >= 3) {
+          diagnosis = 'Reloj marca más grasa pero peso estable/baja y rendimiento en alza: se atribuye a agua (creatina, calor, sodio) o error del reloj.';
+          proposal = 'Sin cambios en calorías. Mantener el plan.';
+        } else if (strengthDropCount >= 2 || (weightDelta !== null && weightDelta < -2.5)) {
+          diagnosis = 'Descenso excesivo de peso o caída en dos pruebas de fuerza: el déficit puede estar siendo muy agresivo.';
+          proposal = 'Proponer sumar 150 kcal de hidratos en la franja 2 (tope franja 2 pasa a 1.000 kcal y día a 1.950 kcal).';
+          canAdd150Kcal = true;
+        } else if (avgSteps !== null && avgSteps < 10000) {
+          diagnosis = 'Progreso estancado con promedio de pasos por debajo de 10.000 diarios.';
+          proposal = 'La corrección prioritaria es cumplir los 10.000 pasos diarios antes de modificar calorías.';
+        } else {
+          diagnosis = 'Progreso moderado sin señales de alarma.';
+          proposal = 'Revisar notas de salidas de fines de semana antes de realizar ajustes.';
+        }
+      }
+
+      return `
+        ${renderDateSelectorBar(iso, ctx)}
+
+        <div class="p-4 bg-white rounded-lg border border-slate-200 space-y-4">
+          <div>
+            <h2 class="text-base font-bold text-slate-900">Revisión asistida de fin de ciclo</h2>
+            <p class="text-xs text-slate-600">${ctx.isReviewDay ? ctx.reviewLabel : 'Fechas programadas: 4/1, 1/2, 1/3, 29/3, 26/4 y 24/5.'}</p>
+          </div>
+
+          <!-- 1. Tendencias -->
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+            <div class="p-3 bg-slate-50 rounded border">
+              <span class="text-slate-500 block">Variación peso (móvil)</span>
+              <strong class="text-sm text-slate-900">${weightDelta !== null ? `${formatNumberES(weightDelta, 1)} kg` : '-'}</strong>
+            </div>
+            <div class="p-3 bg-slate-50 rounded border">
+              <span class="text-slate-500 block">Variación grasa (móvil)</span>
+              <strong class="text-sm text-slate-900">${fatDelta !== null ? `${formatNumberES(fatDelta, 1)} pts` : '-'}</strong>
+            </div>
+            <div class="p-3 bg-slate-50 rounded border">
+              <span class="text-slate-500 block">Pasos prom. (28 d)</span>
+              <strong class="text-sm text-slate-900">${avgSteps !== null ? `${formatNumberES(avgSteps)} (${stepsMetPct}%)` : '-'}</strong>
+            </div>
+            <div class="p-3 bg-slate-50 rounded border">
+              <span class="text-slate-500 block">Sueño prom. (28 d)</span>
+              <strong class="text-sm text-slate-900">${avgSleep !== null ? `${avgSleep.replace('.', ',')} h` : '-'}</strong>
+            </div>
+          </div>
+
+          <!-- 2. Prueba -->
+          <div class="space-y-1.5">
+            <h3 class="text-xs font-bold uppercase text-slate-700">Comparación de última prueba (${lastTestIso || '-'} vs ${prevTestIso || '-'})</h3>
+            ${testComparisons.length > 0 ? `
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
+                ${testComparisons.map(tc => `
+                  <div class="flex justify-between p-2 rounded bg-slate-50 border">
+                    <span>${tc.name}</span>
+                    <span class="font-semibold ${tc.status === 'up' ? 'text-emerald-700' : tc.status === 'down' ? 'text-red-700' : 'text-slate-600'}">${tc.label}</span>
+                  </div>
+                `).join('')}
+              </div>
+            ` : `<p class="text-xs text-slate-500">Se necesitan al menos 2 pruebas cargadas para comparar marcas.</p>`}
+          </div>
+
+          <!-- 3. Diagnóstico y ajuste -->
+          <div class="p-3.5 rounded bg-slate-900 text-white space-y-2 text-xs">
+            <p class="font-semibold text-emerald-300">Diagnóstico (regla de cruce):</p>
+            <p>${diagnosis}</p>
+            <p class="font-semibold text-amber-300 pt-1">Ajuste propuesto (decisión del usuario):</p>
+            <p>${proposal}</p>
+
+            <div class="flex flex-wrap gap-2 pt-2">
+              ${canAdd150Kcal || appState.extraFranja2Kcal > 0 ? `
+                <button onclick="toggleExtra150Kcal()" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-medium">
+                  ${appState.extraFranja2Kcal > 0 ? 'Revertir +150 kcal (volver a 1.800 kcal)' : 'Aceptar +150 kcal en Franja 2 (día a 1.950 kcal)'}
+                </button>
+              ` : ''}
+              <button onclick="stampCycleReviewNote('${iso}', ${ctx.cycle})" class="px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-white rounded font-medium">
+                Marcar NOTA "Revisión C${ctx.cycle}" en hoy
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    window.toggleExtra150Kcal = function () {
+      appState.extraFranja2Kcal = appState.extraFranja2Kcal > 0 ? 0 : 150;
+      saveState();
+      renderAll();
+      showToast(appState.extraFranja2Kcal > 0 ? 'Franja 2 actualizada a 1.000 kcal (tope diario 1.950 kcal).' : 'Restaurado tope diario a 1.800 kcal.');
+    };
+
+    window.stampCycleReviewNote = function (iso, cycle) {
+      const cur = appState.days[iso]?.note || '';
+      const tag = `Revisión C${cycle}`;
+      if (!cur.includes(tag)) {
+        updateDayField(iso, 'note', cur ? `${cur}; ${tag}` : tag);
+      }
+      saveState();
+      renderAll();
+      showToast(`Nota "${tag}" agregada al día ${iso}.`);
+    };
+
+    // -------------------------------------------------------------------------
+    // PANTALLA 8: AJUSTES Y SEGURIDAD
+    // -------------------------------------------------------------------------
+    function renderAjustesTab(iso) {
+      const med = appState.medicalChecklist;
+      const ctx = getPlanContext(iso);
+      const d = parseISO(iso);
+      const monISO = formatISO(new Date(d.getTime() - (ctx.planDay - 1) * 86400000));
+      const wb = appState.weeklyWellbeing[monISO] || {};
+
+      // Valores pendientes de verificar (Apartado 7)
+      const whey = getFoodItem('whey_medida');
+      const yogur = getFoodItem('yogur_100');
+      const leche = getFoodItem('leche_100');
+
+      return `
+        <!-- Notas únicas del sistema (Apartados 2 y 14) -->
+        <div class="p-4 bg-slate-100 rounded-lg border border-slate-300 text-xs text-slate-700 space-y-1.5">
+          <p><strong>Nota sobre el tope calórico:</strong> El tope de 1.800 kcal de lunes a jueves fue elegido por vos, advertido de que junto con los 10.000 pasos genera un déficit cercano a 900 kcal diarias.</p>
+          <p><strong>Aviso legal y médico:</strong> Esta aplicación es una herramienta de organización personal y no reemplaza a un médico ni a un nutricionista.</p>
+        </div>
+
+        <!-- Checklist médico (Apartado 14) -->
+        <div class="p-4 bg-white rounded-lg border border-slate-200 space-y-2.5">
+          <h2 class="text-sm font-bold text-slate-900">Checklist médico de seguridad</h2>
+          <p class="text-xs text-slate-600">Hasta marcar el apto médico con ECG, los miércoles solo se ofrecen videos de HIIT sin impacto de nivel 1.</p>
+          <div class="space-y-2 text-xs pt-1">
+            <label class="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" ${med.ecg ? 'checked' : ''} onchange="updateMedicalCheck('ecg', this.checked)" />
+              Apto médico con electrocardiograma (ECG)
+            </label>
+            <label class="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" ${med.ergometria ? 'checked' : ''} onchange="updateMedicalCheck('ergometria', this.checked)" />
+              Ergometría (si el cardiólogo la indicó)
+            </label>
+            <label class="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" ${med.lab ? 'checked' : ''} onchange="updateMedicalCheck('lab', this.checked)" />
+              Análisis de base (perfil lipídico, glucemia, creatinina con filtrado estimado, hepatograma, hemograma)
+            </label>
+            <label class="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" ${med.creatineNotified ? 'checked' : ''} onchange="updateMedicalCheck('creatineNotified', this.checked)" />
+              Aviso al médico sobre consumo de creatina (puede elevar creatinina en sangre sin daño renal)
+            </label>
+          </div>
+        </div>
+
+        <!-- Control semanal de bienestar (Apartado 14) -->
+        <div class="p-4 bg-white rounded-lg border border-slate-200 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-bold text-slate-900">Control semanal de bienestar (Semana del ${monISO})</h2>
+            <span class="text-[11px] px-2 py-0.5 rounded bg-slate-100 text-slate-700">${ctx.specialMode === 'stage2' ? 'Obligatorio en Etapa 2' : 'Opcional en Etapa 1'}</span>
+          </div>
+          <p class="text-xs text-slate-600">Si marcás alguna señal persistente, se sugiere volver a mantenimiento 1-2 semanas y consultar.</p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs pt-1">
+            <label class="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" ${wb.libido ? 'checked' : ''} onchange="updateWellbeingCheck('${monISO}', 'libido', this.checked)" />
+              Caída marcada de la libido
+            </label>
+            <label class="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" ${wb.mood ? 'checked' : ''} onchange="updateWellbeingCheck('${monISO}', 'mood', this.checked)" />
+              Ánimo bajo persistente
+            </label>
+            <label class="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" ${wb.cold ? 'checked' : ''} onchange="updateWellbeingCheck('${monISO}', 'cold', this.checked)" />
+              Sensación de frío constante
+            </label>
+            <label class="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" ${wb.jointPain ? 'checked' : ''} onchange="updateWellbeingCheck('${monISO}', 'jointPain', this.checked)" />
+              Dolor articular que no cede
+            </label>
+            <label class="flex items-center gap-2 cursor-pointer sm:col-span-2">
+              <input type="checkbox" ${wb.foodGuilt ? 'checked' : ''} onchange="updateWellbeingCheck('${monISO}', 'foodGuilt', this.checked)" />
+              Preocupación permanente por la comida o culpa al comer
+            </label>
+          </div>
+        </div>
+
+        <!-- Pasos de base y valores nutricionales editables (Apartados 5 y 7) -->
+        <div class="p-4 bg-white rounded-lg border border-slate-200 space-y-4">
+          <h2 class="text-sm font-bold text-slate-900">Pasos de base y valores de referencia</h2>
+
+          <div class="flex flex-wrap items-center gap-3 pb-3 border-b">
+            <label class="text-xs font-medium text-slate-700">Promedio de pasos de base (últimos 7 días iniciales):</label>
+            <input type="number" value="${appState.baseSteps || ''}" onchange="updateBaseStepsSetting(this.value)" class="border rounded px-2.5 py-1 text-sm w-32" />
+          </div>
+
+          <div class="space-y-3">
+            <h3 class="text-xs font-bold uppercase text-slate-700">Valores de etiqueta a verificar / editar (recalcula opciones canónicas)</h3>
+            ${renderPendingFoodEditor('whey_medida', 'whey', 'Whey protein (por 1 medida / 30 g)', whey)}
+            ${renderPendingFoodEditor('yogur_100', 'yogur', 'Yogur casero (por 100 g)', yogur)}
+            ${renderPendingFoodEditor('leche_100', 'leche', 'Leche descremada de 3D y 4A (por 100 ml)', leche)}
+          </div>
+        </div>
+
+        <!-- Biblioteca de videos editable (Apartado 8.8) -->
+        <div class="p-4 bg-white rounded-lg border border-slate-200 space-y-3">
+          <h2 class="text-sm font-bold text-slate-900">Biblioteca de videos (${appState.videos.length})</h2>
+          <div class="grid grid-cols-1 sm:grid-cols-5 gap-2 bg-slate-50 p-3 rounded border text-xs">
+            <input type="text" id="new-vid-title" placeholder="Título del video" class="border rounded px-2 py-1.5 sm:col-span-2" />
+            <input type="text" id="new-vid-channel" placeholder="Canal" class="border rounded px-2 py-1.5" />
+            <input type="url" id="new-vid-url" placeholder="URL YouTube" class="border rounded px-2 py-1.5" />
+            <div class="flex gap-1">
+              <select id="new-vid-cat" class="border rounded px-1.5 py-1.5 flex-1 bg-white">
+                <option>Calentamiento</option>
+                <option>Fuerza superior</option>
+                <option>Fuerza inferior</option>
+                <option>Cuerpo completo</option>
+                <option>HIIT y cardio</option>
+                <option>Movilidad y yoga</option>
+                <option>Trekking</option>
+              </select>
+              <button onclick="addNewVideo()" class="px-2.5 py-1.5 bg-slate-900 text-white rounded font-medium">Sumar</button>
+            </div>
+          </div>
+
+          <div class="max-h-72 overflow-y-auto divide-y border rounded text-xs">
+            ${appState.videos.map(v => `
+              <div class="p-2.5 flex items-center justify-between gap-2 ${v.active ? 'bg-white' : 'bg-slate-100 opacity-60'}">
+                <div>
+                  <span class="font-semibold">${v.title}</span>
+                  <span class="text-slate-500 block text-[11px]">${v.cat} · ${v.channel} · Nivel ${v.level}</span>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                  <button onclick="toggleVideoActive('${v.id}')" class="px-2 py-1 border rounded text-[11px]">
+                    ${v.active ? 'Desactivar' : 'Activar'}
+                  </button>
+                  <button onclick="deleteVideo('${v.id}')" class="px-2 py-1 text-red-600 hover:underline text-[11px]">
+                    Borrar
+                  </button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderPendingFoodEditor(foodId, verifiedKey, label, item) {
+      const isVerified = Boolean(appState.verifiedFoods[verifiedKey]);
+      return `
+        <div class="p-3 rounded border bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div>
+            <span class="font-semibold text-slate-900">${label}</span>
+            <span class="ml-2 px-2 py-0.5 rounded text-[10px] font-medium ${isVerified ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">
+              ${isVerified ? 'Verificado' : 'A verificar'}
+            </span>
+          </div>
+          <div class="flex items-center gap-2">
+            <label>kcal:</label>
+            <input type="number" step="0.1" value="${item.kcal}" onchange="updateFoodOverride('${foodId}', '${verifiedKey}', 'kcal', this.value)" class="w-16 border rounded px-2 py-1 bg-white" />
+            <label>prot (g):</label>
+            <input type="number" step="0.1" value="${item.prot}" onchange="updateFoodOverride('${foodId}', '${verifiedKey}', 'prot', this.value)" class="w-16 border rounded px-2 py-1 bg-white" />
+          </div>
+        </div>
+      `;
+    }
+
+    window.updateMedicalCheck = function (key, val) {
+      appState.medicalChecklist[key] = val;
+      saveState();
+      renderAll();
+    };
+
+    window.updateWellbeingCheck = function (monISO, key, val) {
+      if (!appState.weeklyWellbeing[monISO]) appState.weeklyWellbeing[monISO] = {};
+      appState.weeklyWellbeing[monISO][key] = val;
+      saveState();
+      renderAll();
+    };
+
+    window.updateBaseStepsSetting = function (val) {
+      appState.baseSteps = val === '' ? null : Number(val);
+      saveState();
+      renderAll();
+      showToast('Base de pasos actualizada.');
+    };
+
+    window.updateFoodOverride = function (foodId, verifiedKey, field, val) {
+      if (!appState.foodOverrides[foodId]) appState.foodOverrides[foodId] = {};
+      appState.foodOverrides[foodId][field] = Number(val);
+      appState.verifiedFoods[verifiedKey] = true;
+      saveState();
+      renderAll();
+      showToast('Valor actualizado y opciones canónicas recalculadas.');
+    };
+
+    window.addNewVideo = function () {
+      const title = document.getElementById('new-vid-title').value.trim();
+      const channel = document.getElementById('new-vid-channel').value.trim() || 'Personalizado';
+      const url = document.getElementById('new-vid-url').value.trim();
+      const cat = document.getElementById('new-vid-cat').value;
+      if (!title || !url) {
+        showToast('Completá título y enlace del video.');
+        return;
+      }
+      appState.videos.push({
+        id: 'v_' + Date.now(),
+        cat,
+        title,
+        channel,
+        url,
+        duration: '-',
+        level: 1,
+        type: 'personalizado',
+        active: true
+      });
+      saveState();
+      renderAll();
+      showToast('Video agregado a la biblioteca.');
+    };
+
+    window.deleteVideo = function (id) {
+      appState.videos = appState.videos.filter(v => v.id !== id);
+      saveState();
+      renderAll();
+      showToast('Video eliminado.');
+    };
+
+    // =========================================================================
+    // 10. INICIALIZACIÓN DE LA APLICACIÓN
+    // =========================================================================
+    window.addEventListener('DOMContentLoaded', () => {
+      setupPWAManifestAndSW();
+      initStorage();
+      renderAll();
+    });
+  </script>
+</body>
+</html>
